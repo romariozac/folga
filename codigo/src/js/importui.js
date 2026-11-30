@@ -325,7 +325,7 @@ export function openImport() {
         const bill = m.type === 'bill';
         const c = M.catById(S(), bill ? m.line.cat : m.tx.c);
         const name = bill ? m.line.name : m.name;
-        const sign = it.kind === 'receita' ? '+' : '−';
+        const sign = it.kind === 'receita' || it.refund ? '+' : '−';
         const o = outcome(it);
         const acts = on
           ? `<button type="button" class="link small" data-link="${i}" data-on="0">Não é</button>`

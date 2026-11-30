@@ -648,9 +648,15 @@ export function custoDeVida(S, fromMk) {
   return Math.round(sum(mks, (mk) => sum(txOf(S, mk).filter((t) => t.k === 'despesa'), (t) => t.v)) / mks.length);
 }
 
+/** A reserva de emergência e as subcategorias criadas dentro dela (ex.: “Reserva › Caixinha”). */
+export function reserveIds(S) {
+  return new Set(['reserva', ...S.core.cats.filter((c) => c.parent === 'reserva').map((c) => c.id)]);
+}
+
 export function reserveBalance(S) {
+  const ids = reserveIds(S);
   let total = S.core.settings.reserveStart || 0;
-  for (const mk in S.months) for (const t of S.months[mk].tx) if (t.c === 'reserva') total += t.v;
+  for (const mk in S.months) for (const t of S.months[mk].tx) if (ids.has(t.c)) total += t.v;
   return total;
 }
 
@@ -684,7 +690,8 @@ export const goalByCat = (S, cat) => (S.core.goals || []).find((g) => g.cat === 
  * foi guardado), quanto guardar por mês para chegar no prazo e quando chega no ritmo planejado.
  */
 export function goalInfo(S, g, mk, by = investByCat(S)) {
-  const saved = (g.saved0 || 0) + (by[g.cat] || 0);
+  // meta concluída com o dinheiro usado: o resgate (g.out) zerou o saldo dela, mas ela juntou esse valor
+  const saved = (g.saved0 || 0) + (by[g.cat] || 0) + (g.out ? g.out.v || 0 : 0);
   const target = g.target || 0;
   const left = Math.max(0, target - saved);
   const reached = target > 0 && saved >= target;
@@ -705,11 +712,16 @@ export function goalInfo(S, g, mk, by = investByCat(S)) {
 /** Dinheiro guardado hoje (reserva, metas ativas e outros investimentos) e quanto será em 12 meses pelo plano. */
 export function savings(S, mk) {
   const by = investByCat(S);
-  const goalCats = new Set((S.core.goals || []).map((g) => g.cat));
+  const goals = S.core.goals || [];
+  // meta concluída: se o dinheiro continua guardado (kept), ele passa para “outros investimentos”; se foi usado, o
+  // resgate lançado (out) zera o que ela tinha. As concluídas antes dessa escolha existir ficam de fora, como antes.
+  const gone = (g) => g.done && !g.kept && !g.out;
+  const skip = new Set([...reserveIds(S), ...goals.filter((g) => !g.done || gone(g)).map((g) => g.cat)]);
   const reserve = reserveBalance(S);
   const metas = sum(activeGoals(S), (g) => (g.saved0 || 0) + (by[g.cat] || 0));
   let other = S.core.settings.investStart || 0;
-  for (const [c, v] of Object.entries(by)) if (c !== 'reserva' && !goalCats.has(c)) other += v;
+  for (const [c, v] of Object.entries(by)) if (!skip.has(c)) other += v;
+  for (const g of goals) if (g.done && !gone(g)) other += g.saved0 || 0;
   const total = reserve + metas + other;
   const rows = projection(S, mk, 12);
   const plannedNow = rows[0] ? rows[0].invest : 0;
