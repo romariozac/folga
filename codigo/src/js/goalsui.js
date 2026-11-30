@@ -166,7 +166,10 @@ export function openGoalEditor(goal = null, { idea = null } = {}) {
 }
 
 function paceHTML(g, i) {
-  if (g.done) return `<p class="gh-pace">Concluída em ${U.dayLabel(g.done).toLowerCase()}.</p>`;
+  if (g.done)
+    return `<p class="gh-pace">Concluída em ${U.dayLabel(g.done).toLowerCase()}.${
+      g.out ? ` O resgate de ${m0(g.out.v)} devolveu o dinheiro à conta.` : g.kept && i.saved > 0 ? ` Os ${m0(i.saved)} continuam guardados, em “Outros investimentos”.` : ''
+    }</p>`;
   if (i.reached) return `<p class="gh-pace ok">🎉 Meta alcançada! Quando usar o dinheiro, toque em “Concluir”.</p>`;
   if (i.overdue) return `<p class="gh-pace late"><span class="flag-ic crit">!</span>O prazo (${U.monthShortYear(g.due)}) passou e faltam ${m0(i.left)}. Toque em “Editar” para escolher outro prazo.</p>`;
   if (!i.line) return `<p class="gh-pace">Sem valor por mês no plano. ${i.need ? `Para chegar até ${U.monthShortYear(g.due)}, guarde <b>${m0(i.need)}</b> por mês.` : ''}</p>`;
@@ -201,6 +204,12 @@ export function openGoal(id) {
     }
     <h3 class="group">Guardado nesta meta<span>${txs.length ? U.plural(txs.length, 'lançamento', 'lançamentos') : ''}</span></h3>
     ${txs.length ? `<ul class="txs">${txs.slice(0, 8).map(txRowHTML).join('')}</ul>` : `<p class="help">${g.saved0 ? `Você começou com ${m0(g.saved0)}. ` : ''}Cada “Guardei” aparece aqui. Também dá para lançar pelo <b>+</b> › Guardei › ${esc(g.name)}.</p>`}
+    ${
+      // concluída antes de o app perguntar se o dinheiro foi usado: sem o resgate, o gasto conta duas vezes no saldo
+      g.done && !g.out && !g.kept && i.saved > 0
+        ? `<p class="help">Usou o dinheiro desta meta? Lance o resgate de ${m0(i.saved)}: ele devolve o valor à conta, e o que você pagou com ele não conta duas vezes no saldo. <button type="button" class="link" data-withdraw>Lançar o resgate</button></p>`
+        : ''
+    }
     <div class="more-opts">
       ${g.done ? '<button type="button" class="link" data-reopen>Reabrir meta</button>' : i.reached ? '' : '<button type="button" class="link" data-conclude>Concluir agora (usei o dinheiro ou desisti)</button>'}
       <button type="button" class="link danger-text" data-del>Apagar meta</button>
@@ -234,17 +243,39 @@ export function openGoal(id) {
             return;
           }
           if (e.target.closest('[data-conclude]')) {
-            const ok = await confirmDialog({
-              title: `Concluir “${esc(g.name)}”?`,
-              text: `Ela sai da lista de metas e para de entrar no plano. ${i.reached ? 'Aproveite!' : 'O que você juntou fica no histórico.'}`,
-              ok: 'Concluir',
-            });
-            if (!ok) return;
-            A.concludeGoal(id);
+            const ans = await askConclude(g, i);
+            if (!ans) return;
+            const u = A.concludeGoal(id, { used: ans.used });
             close();
             rerender();
             if (i.reached) confetti();
-            toast(i.reached ? `${esc(g.emoji || '🎯')} Meta concluída. Você conseguiu!` : 'Meta concluída.');
+            const how = i.saved > 0 ? (ans.used ? ` O resgate de ${m0(i.saved)} voltou para a conta.` : ` Os ${m0(i.saved)} continuam guardados, em “Outros investimentos”.`) : '';
+            toast(`${i.reached ? `${esc(g.emoji || '🎯')} Meta concluída. Você conseguiu!` : 'Meta concluída.'}${how}`, {
+              ms: 6000,
+              action: {
+                label: 'Desfazer',
+                fn: () => {
+                  A.undoConclude(u);
+                  rerender();
+                },
+              },
+            });
+            return;
+          }
+          if (e.target.closest('[data-withdraw]')) {
+            const t = A.goalWithdraw(id);
+            close();
+            rerender();
+            if (t)
+              toast(`Resgate de ${m0(-t.v)} lançado em ${U.monthName(curMk())}.`, {
+                action: {
+                  label: 'Desfazer',
+                  fn: () => {
+                    A.undoWithdraw(id);
+                    rerender();
+                  },
+                },
+              });
             return;
           }
           if (e.target.closest('[data-reopen]')) {
@@ -266,6 +297,46 @@ export function openGoal(id) {
       },
     }
   );
+}
+
+/**
+ * Concluir a meta: o dinheiro foi usado (lança o resgate, que devolve o valor à conta para pagar a compra) ou continua
+ * guardado (passa para “Outros investimentos”)? Resolve com { used } ou null (cancelou).
+ */
+function askConclude(g, i) {
+  if (!(i.saved > 0))
+    return confirmDialog({ title: `Concluir “${esc(g.name)}”?`, text: 'Ela sai da lista de metas e para de entrar no plano.', ok: 'Concluir' }).then((ok) => (ok ? { used: false } : null));
+  const v = m0(i.saved);
+  const opt = (val, on, name, help) =>
+    `<div class="cl-opt${on ? ' on' : ''}"><label class="tog cl-tog"><input type="radio" name="use" value="${val}" ${on ? 'checked' : ''}><span class="cl-txt"><b>${name}</b><small>${help}</small></span></label></div>`;
+  return new Promise((resolve) => {
+    let done = false;
+    openSheet(
+      `<div class="dialog"><h2>Concluir “${esc(g.name)}”?</h2><p>Ela sai da lista de metas e para de entrar no plano. E os ${v} que ela juntou?</p>
+      <form class="form"><div class="cl-opts">
+        ${opt(1, i.reached, 'Usei o dinheiro', `Lança o resgate de ${v}: o dinheiro sai da meta e volta para a conta, para pagar o que você comprou. Sem isso, o gasto conta duas vezes no saldo (quando guardou e quando pagou).`)}
+        ${opt(0, !i.reached, 'Continua guardado', `Desisti ou mudei de planos: os ${v} passam para “Outros investimentos”.`)}
+      </div>
+      <div class="row-btns"><button type="button" class="btn ghost" data-sheet-close>Cancelar</button><button class="btn primary" type="submit">Concluir</button></div></form></div>`,
+      {
+        cls: 'sheet-dialog',
+        label: `Concluir ${g.name}`,
+        onMount: (el, close) => {
+          const f = $('form', el);
+          f.addEventListener('change', () => el.querySelectorAll('.cl-opt').forEach((o) => o.classList.toggle('on', o.querySelector('input').checked)));
+          f.addEventListener('submit', (e) => {
+            e.preventDefault();
+            done = true;
+            resolve({ used: f.elements.use.value === '1' });
+            close();
+          });
+        },
+        onClose: () => {
+          if (!done) resolve(null);
+        },
+      }
+    );
+  });
 }
 
 /** Pergunta quanto foi guardado (já vem com o valor do mês). Resolve com centavos ou 0. */

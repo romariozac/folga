@@ -808,8 +808,10 @@ export function openLineEditor(line = null, defaults = {}, { mk: viewMk = null }
             out.auto = true;
           }
           if (L.rec === 'anual') {
-            // começa a valer no mês corrente para não "sumir" com meses do ano já passados
-            out.start = out.start > curMk() ? out.start : U.mkOf(today()).slice(0, 4) + '-01';
+            // começa, no máximo, em janeiro deste ano, para não "sumir" com meses do ano já passados. Um início mais
+            // antigo (o item já existia em anos anteriores) fica como está: senão editar apagaria os anos de antes
+            const jan = curMk().slice(0, 4) + '-01';
+            if (out.start <= curMk() && out.start > jan) out.start = jan;
           }
           const splitBox = $('[data-split]', form);
           if (splitBox && !splitBox.hidden && split === 'from') {
@@ -840,7 +842,8 @@ export function openCarry(mk) {
     `${sheetHead(`Saldo no fim de ${U.monthName(prev)}`, 'Quanto você tinha na conta? Os meses seguintes partem desse valor, como no extrato do banco.')}
     <form class="form">
       <label class="field"><span>Saldo</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" value="${U.moneyInput(M.carryIn(S(), mk))}" placeholder="0,00"></div>
-      <small class="help">Para saldo negativo, comece com o sinal de menos (ex.: -150,00).</small></label>
+      <small class="help">Para saldo negativo, comece com o sinal de menos (ex.: -150,00).</small>
+      <small class="help">Lança as compras do cartão (pela fatura ou à mão)? Desconte a fatura que ainda vai pagar: essas compras já contam no mês em que foram feitas, e o pagamento da fatura no extrato não entra de novo.</small></label>
       <button class="btn primary wide" type="submit">Salvar</button>
     </form>`,
     {
@@ -891,6 +894,7 @@ export function openClose(mk) {
   const reserve = M.reserveBalance(st) - coverRes;
   const was = rec && !rec.parts.some((p) => p.all) ? U.sum(rec.parts, (p) => p.v) : null;
   const pre = new Map((rec ? rec.parts : []).map((p) => [p.how, p]));
+  const firstMonth = Object.keys(st.months).filter((m) => M.txOf(st, m).length).sort()[0] === mk;
 
   const moneyIn = (f, v, extra = '') => `<div class="money-in"><span>R$</span><input data-f="${f}" inputmode="decimal" value="${v ? U.moneyInput(v) : ''}" ${extra}></div>`;
   const moreHTML = (how) => {
@@ -925,6 +929,12 @@ export function openClose(mk) {
   openSheet(
     `${sheetHead(`Fechar ${mes}`, `Terminou faltando <b>${m0(g)}</b>. No banco não existe saldo negativo: o que faltou virou dívida ou saiu da reserva. Como ficou?`)}
     ${was != null && was !== g ? `<p class="cl-changed">Mudou desde a sua resposta: antes faltavam ${m0(was)}, agora faltam ${m0(g)}.</p>` : ''}
+    ${
+      // primeiro mês no app, sem o saldo de antes: o “faltou” pode ser só o dinheiro que já estava na conta
+      firstMonth && !st.core.settings.balanceStart
+        ? `<p class="help cl-first">${U.cap(mes)} foi o primeiro mês no app? Se já havia dinheiro na conta antes, o que faltou pode ser só isso: <button type="button" class="link small" data-carry>informar o saldo do fim de ${U.monthName(U.addMonths(mk, -1))}</button>.</p>`
+        : ''
+    }
     <form class="form cl-form" novalidate>
       <p class="help">Pode marcar mais de uma.</p>
       <div class="cl-opts">${CLOSE_ORDER.map(optHTML).join('')}</div>
@@ -1031,6 +1041,12 @@ export function openClose(mk) {
           toast(`${U.cap(mes)} fechado.`, { action: { label: 'Desfazer', fn: () => { A.undoClose(u); rerender(); } } });
         });
         mountDrop(el, close);
+        const cb = $('[data-carry]', el);
+        if (cb)
+          cb.addEventListener('click', () => {
+            close();
+            setTimeout(() => openCarry(mk), 150);
+          });
         update();
       },
     }

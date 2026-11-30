@@ -356,8 +356,12 @@ export function parseCSV(text) {
   const neg = rows.filter((r) => r.sa < 0).length;
   const nuCard = /\btitle\b/.test(header) && /\bamount\b/.test(header);
   const nuConta = /\bidentificador\b/.test(header) && /\bdescricao\b/.test(header);
-  const type = nuCard ? 'cartao' : nuConta ? 'conta' : neg > rows.length * 0.3 ? 'conta' : 'cartao';
-  return { rows, type, conv: neg > rows.length / 2 ? 'neg-out' : 'pos-out', bank: nuCard || nuConta ? 'Nubank' : '' };
+  // extrato ou fatura: primeiro as palavras dos lançamentos (Pix, salário, transferência…), depois a proporção de negativos
+  const sc = typeScore(rows.map((r) => r.desc).join('\n'));
+  const type = nuCard ? 'cartao' : nuConta ? 'conta' : sc.conta > sc.card ? 'conta' : sc.card > sc.conta ? 'cartao' : neg > rows.length * 0.3 ? 'conta' : 'cartao';
+  // Nubank: na conta o “−” sai; na fatura as compras vêm positivas e o pagamento negativo
+  const conv = nuConta ? 'neg-out' : nuCard ? 'pos-out' : signConv(rows);
+  return { rows, type, conv, bank: nuCard || nuConta ? 'Nubank' : '' };
 }
 
 const DATE_START = /^(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\s*(?:de\s+)?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç]*\.?(?:\s*(?:de\s+)?\d{4})?)\s+/i;
@@ -397,14 +401,46 @@ export const STATUS_TXT = /(^|\s)(?:(?:compra|transa[çc][ãa]o|opera[çc][ãa]o
 // O pagamento da fatura aparece no extrato (“PAGAMENTO FATURA CARTAO”) e o pagamento recebido aparece na fatura: nenhum
 // dos dois diz de que documento é o texto.
 export const PAY_FAT_TXT = /\b(pagamento|pagto|pgto|pag|deb(ito)?( aut(omatico)?)?)\s+(de\s+|da\s+|do\s+)?(fatura|fat|cartao)\b|\bpagamento (recebido|efetuado)\b/g;
-/** Fatura do cartão ou extrato da conta, pelas palavras do texto (D/C no fim da linha é coisa de extrato). */
-export function docType(text) {
+/** Pontos de fatura do cartão e de extrato da conta, pelas palavras do texto (D/C no fim da linha é coisa de extrato). */
+function typeScore(text) {
   const t = norm(text).replace(PAY_FAT_TXT, ' ');
   const strong = (t.match(/\b(limite (total|disponivel)|pagamento minimo|cartao de credito|melhor dia de compra)\b/g) || []).length;
   const card = strong * 3 + (t.match(/\b(fatura|vencimento|fechamento|anuidade)\b/g) || []).length;
   const dc = (t.match(/\d,\d{2}\s?[dc]\s*$/gm) || []).length;
   const conta = dc * 3 + (t.match(/\b(saldo do dia|extrato|pix|transferencia|ted|deposito|conta corrente|rendimento|boleto|recebid[oa]|salario)\b/g) || []).length;
+  return { card, conta };
+}
+/** Fatura do cartão ou extrato da conta, pelas palavras do texto. */
+export function docType(text) {
+  const { card, conta } = typeScore(text);
   return card > conta ? 'cartao' : 'conta';
+}
+
+// palavras que dizem se o dinheiro entrou ou saiu (“PIX RECEBIDO”, “SALARIO”, “PIX ENVIADO”, “COMPRA”)
+const IN_WORDS = /\b(recebid[oa]s?|recebimento|deposito|salario|estorno|devolucao|reembolso|rendimentos?|rend pago|resgate|cashback|credito em conta|credito de salario)\b/;
+const OUT_WORDS = /\b(enviad[oa]s?|compra|saque|tarifa|debito|boleto|aplicacao|pagamento(?! recebido)|pagto|pgto)\b/;
+
+/**
+ * Qual sinal é saída: 'neg-out' (o “−” sai, como no extrato da conta) ou 'pos-out' (o valor sem sinal sai, como na
+ * fatura, onde o “−” é estorno ou pagamento). Com os dois sinais na lista, decidem as palavras: um valor positivo
+ * escrito como entrada (“PIX RECEBIDO”, “SALARIO”) ou um negativo escrito como saída (“PIX ENVIADO”) quer dizer que o
+ * “−” é saída. Antes valia só a maioria, e um extrato com mais entradas que saídas virava do avesso (o salário entrava
+ * como gasto). Sem palavras que decidam (ou com um sinal só), fica a maioria.
+ */
+export function signConv(rows, dc = 0) {
+  if (dc) return 'neg-out';
+  const neg = rows.filter((r) => r.sa < 0).length;
+  if (neg && neg < rows.length) {
+    let vote = 0;
+    for (const r of rows) {
+      const n = norm(r.desc);
+      const inn = IN_WORDS.test(n);
+      if (inn === OUT_WORDS.test(n)) continue;
+      vote += (r.sa > 0) === inn ? 1 : -1;
+    }
+    if (vote) return vote > 0 ? 'neg-out' : 'pos-out';
+  }
+  return neg > rows.length / 2 ? 'neg-out' : 'pos-out';
 }
 
 export function parseText(text, typeHint = null, hints = null) {
@@ -473,8 +509,7 @@ export function parseText(text, typeHint = null, hints = null) {
   // com D/C no valor (débito/crédito), o sinal já diz o que sai: não depende de haver mais saídas que entradas. Linha
   // sem D/C no meio delas é gasto (como no exemplo do campo: “05/11 IFOOD 45,90”)
   if (dcMarks) for (const r of unmarked) r.sa = -r.sa;
-  const neg = rows.filter((r) => r.sa < 0).length;
-  const conv = dcMarks || neg > rows.length / 2 ? 'neg-out' : 'pos-out';
+  const conv = signConv(rows, dcMarks);
   if (extras.length && rows.length) {
     const last = rows.map((r) => r.date).sort().pop();
     for (const e of extras) rows.push({ date: last, desc: e.desc, sa: conv === 'neg-out' ? -Math.abs(e.sa) : Math.abs(e.sa) });
@@ -751,8 +786,12 @@ export function buildBatch(S, parsed, type = parsed.type || 'conta', flip = fals
   // 4) já lançado à mão (mesmo valor, até 3 dias de diferença): não lança de novo. Aparece na conciliação,
   // onde dá para dizer que não é o mesmo. Contas do plano já marcadas ficam para o passo 5.
   for (const it of items) {
-    if (it.status === 'ignore' || it.status === 'dup' || it.refund) continue;
-    const t = existing.find((x) => !x.used && !x.im && !x.ap && !x.p && !x.cv && x.k === it.kind && x.v === it.amount && Math.abs(U.daysBetween(x.d, it.date)) <= 3);
+    if (it.status === 'ignore' || it.status === 'dup') continue;
+    // resgate: só o que foi lançado à mão como resgate (ex.: ao concluir uma meta), de mesmo valor, até um mês antes
+    // ou depois (a meta costuma ser concluída dias depois de o dinheiro sair do investimento)
+    const resg = it.refund && it.kind === 'invest';
+    if (it.refund && !resg) continue;
+    const t = existing.find((x) => !x.used && !x.im && !x.ap && !x.p && !x.cv && x.k === it.kind && (resg ? x.v === -it.amount && Math.abs(U.daysBetween(x.d, it.date)) <= 31 : x.v === it.amount && Math.abs(U.daysBetween(x.d, it.date)) <= 3));
     if (!t) continue;
     t.used = true;
     it.match = { type: 'tx', tx: t, mk: t.mk, name: t.n || M.catById(S, t.c).name, tier: 'ok' };

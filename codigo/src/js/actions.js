@@ -92,12 +92,13 @@ export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, mk =
   else G.entryXP(core, today(), events);
   G.giveBadge(core, 'primeiro', events);
   if (g.totalTx >= 25) G.giveBadge(core, 'relampago', events);
-  if (k === 'invest' && !g.paidMonths[m]) {
+  // pague-se primeiro: guardar (um resgate, valor negativo, não conta)
+  if (k === 'invest' && v > 0 && !g.paidMonths[m]) {
     g.paidMonths[m] = 1;
     G.gainXP(core, G.XP.pay, events);
     G.giveBadge(core, 'pague', events);
   }
-  if (c === 'reserva') checkReserve(events);
+  if (M.reserveIds(st).has(c)) checkReserve(events);
   if (k === 'invest') checkGoals(events);
   if (p) checkAllBills(m, events);
   store.save(['core', 'm-' + m]);
@@ -283,8 +284,9 @@ export function applyOnboarding(lines, { name, reserveStart, replace }) {
 
 export function setReserve(balance, goalMonths) {
   const st = S();
+  const ids = M.reserveIds(st);
   let fromTx = 0;
-  for (const mk in st.months) for (const t of st.months[mk].tx) if (t.c === 'reserva') fromTx += t.v;
+  for (const mk in st.months) for (const t of st.months[mk].tx) if (ids.has(t.c)) fromTx += t.v;
   st.core.settings.reserveStart = balance - fromTx;
   if (goalMonths) st.core.settings.reserveGoalMonths = goalMonths;
   const events = [];
@@ -416,13 +418,37 @@ export function goalDeposit(id, amount) {
   return addTx({ v: amount, k: 'invest', c: g.cat, n: g.name });
 }
 
-/** Concluir (usou o dinheiro ou desistiu guardando o que juntou): sai da lista e para de entrar no plano. */
-export function concludeGoal(id) {
+/**
+ * Resgate do que a meta juntou: o dinheiro sai da meta e volta para a conta (investimento negativo, como o resgate
+ * da reserva). Sem ele, quem guardou todo mês e depois pagou a viagem fica com o gasto contado duas vezes no saldo:
+ * uma quando guardou e outra quando gastou. Devolve o lançamento (ou null, se não havia nada guardado).
+ */
+export function goalWithdraw(id) {
+  const st = S();
+  const g = M.goalById(st, id);
+  if (!g || g.out) return null;
+  const saved = M.goalInfo(st, g, curMk()).saved;
+  if (saved <= 0) return null;
+  const mk = curMk();
+  const t = { id: U.uid(), d: today(), v: -saved, k: 'invest', c: g.cat, n: `Resgate: ${g.name}`.slice(0, 80), t: Date.now() };
+  (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(t);
+  g.out = { mk, id: t.id, v: saved };
+  delete g.kept;
+  store.save(['core', 'm-' + mk]);
+  return t;
+}
+
+/**
+ * Concluir: sai da lista e para de entrar no plano. used = usou o dinheiro (lança o resgate, que devolve o valor à
+ * conta para pagar o que comprou); senão, o que juntou continua guardado e passa para “Outros investimentos”.
+ */
+export function concludeGoal(id, { used = true } = {}) {
   const st = S();
   const g = M.goalById(st, id);
   if (!g) return;
   g.done = today();
   const line = g.line ? st.core.plan.find((l) => l.id === g.line) : null;
+  const undo = { id, line: line ? { ...line } : null };
   if (line) {
     const mk = curMk();
     const paidNow = M.txOf(st, mk).some((t) => t.p === line.id);
@@ -430,24 +456,58 @@ export function concludeGoal(id) {
     if (end < line.start) st.core.plan = st.core.plan.filter((l) => l !== line);
     else line.end = end;
   }
+  if (!used || !goalWithdraw(id)) g.kept = 1;
+  store.save(['core']);
+  return undo;
+}
+
+/** Desfaz o “Concluir”: a meta volta, sem o resgate, e o item do plano volta como estava. */
+export function undoConclude(u) {
+  const st = S();
+  reopenGoal(u.id);
+  if (u.line) {
+    const i = st.core.plan.findIndex((l) => l.id === u.line.id);
+    if (i >= 0) st.core.plan[i] = u.line;
+    else st.core.plan.push(u.line);
+  }
+  store.save(['core']);
+}
+
+/** Desfaz o resgate da meta (o dinheiro volta para ela). */
+export function undoWithdraw(id) {
+  const st = S();
+  const g = M.goalById(st, id);
+  if (!g || !g.out) return;
+  const b = st.months[g.out.mk];
+  if (b) b.tx = b.tx.filter((t) => t.id !== g.out.id);
+  store.save(['m-' + g.out.mk]);
+  delete g.out;
   store.save(['core']);
 }
 
 export function reopenGoal(id) {
   const g = M.goalById(S(), id);
   if (!g) return;
+  // o resgate feito ao concluir volta atrás: o dinheiro está de novo na meta
+  undoWithdraw(id);
   delete g.done;
+  delete g.kept;
   store.save(['core']);
 }
 
-/** Apaga a meta. O que já foi guardado continua no histórico, em “Metas”. */
+/**
+ * Apaga a meta. O que já foi guardado continua no histórico, em “Metas”, e o total guardado não muda: o que a meta
+ * tinha (inclusive o que já havia antes do app) passa para “Outros investimentos”.
+ */
 export function deleteGoal(id) {
   const st = S();
   const g = M.goalById(st, id);
   if (!g) return;
+  const before = M.savings(st, curMk()).total;
   if (g.line) st.core.plan = st.core.plan.filter((l) => l.id !== g.line);
   st.core.goals = st.core.goals.filter((x) => x.id !== id);
   removeCustomCat(g.cat);
+  st.core.settings.investStart = (st.core.settings.investStart || 0) + before - M.savings(st, curMk()).total;
   store.save(['core']);
 }
 
@@ -497,10 +557,13 @@ export function planilhaCSV(fromMk) {
 
 export function lancamentosCSV() {
   const st = S();
-  const rows = [['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Aproximado']];
+  // “No saldo”: o efeito de cada lançamento no saldo (entra +, sai −; estorno e resgate com o sinal certo), para a soma
+  // da coluna na planilha bater com o saldo do app. “Mês” é o mês em que ele conta (a conta paga adiantado conta no
+  // mês dela)
+  const rows = [['Data', 'Mês', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'No saldo', 'Aproximado']];
   for (const mk of Object.keys(st.months).sort()) {
     for (const t of st.months[mk].tx.slice().sort((a, b) => a.d.localeCompare(b.d))) {
-      rows.push([t.d.split('-').reverse().join('/'), M.KIND_LABEL[t.k], M.catById(st, t.c).name, t.n || '', csvNum(t.v), t.ap ? 'sim' : '']);
+      rows.push([t.d.split('-').reverse().join('/'), U.monthShortYear(mk), M.KIND_LABEL[t.k], M.catPath(st, t.c), t.n || '', csvNum(t.v), csvNum(t.k === 'receita' ? t.v : -t.v), t.ap ? 'sim' : '']);
     }
   }
   return toCSV(rows);
@@ -698,7 +761,12 @@ export function saveClose(mk, parts) {
     if (p.how === 'reserva') {
       cover({ v: -p.v, k: 'invest', c: 'reserva', n: `Resgate da reserva: cobriu o que faltou em ${ms}` });
       if (p.repor > 0) {
-        plan({ name: 'Repor a reserva', kind: 'invest', cat: 'reserva', amount: p.repor, rec: 'parcelas', count: Math.ceil(p.v / p.repor) });
+        // repõe exatamente o que saiu: parcelas cheias e, se sobrar, uma última menor (R$ 1.000 a R$ 300 por mês são
+        // 3 × 300 e 1 × 100, não 4 × 300 = 1.200)
+        const n = Math.floor(p.v / p.repor);
+        const left = p.v - n * p.repor;
+        if (n > 0) plan({ name: 'Repor a reserva', kind: 'invest', cat: 'reserva', amount: p.repor, rec: 'parcelas', count: n });
+        if (left > 0) plan({ name: 'Repor a reserva (última)', kind: 'invest', cat: 'reserva', amount: left, rec: 'unico', start: U.addMonths(next, n) });
         out.repor = p.repor;
       }
     }
