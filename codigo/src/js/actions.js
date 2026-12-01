@@ -152,8 +152,9 @@ export function findTx(m, id) {
 export const lineById = (id) => S().core.plan.find((l) => l.id === id);
 
 export function payBill(line, mk, amount = line.amount, d = null) {
-  const cm = curMk();
-  const date = d || (mk < cm ? `${mk}-${U.pad(Math.min(line.day || 28, U.daysInMonth(mk)))}` : today());
+  // a data é a de hoje (quando foi marcada), também para a conta de um mês anterior paga com atraso: ela continua
+  // contando no mês dela, mas o lançamento mostra quando foi paga
+  const date = d || today();
   return addTx({ v: amount, k: line.kind, c: line.cat, d: date, n: line.name, p: line.id, mk });
 }
 
@@ -663,6 +664,15 @@ export function autoPayDue() {
   }
   if (keys.size) store.save([...keys]);
   return done;
+}
+
+/** Conta vencida de um mês anterior: “Não vou pagar” (ou “Não vou receber”) tira ela do que ainda falta; desfazer devolve. */
+export function skipLate(lineId, mk, on = true) {
+  const core = S().core;
+  core.lateSkip ||= {};
+  if (on) core.lateSkip[`${lineId}@${mk}`] = 1;
+  else delete core.lateSkip[`${lineId}@${mk}`];
+  store.save(['core']);
 }
 
 export function skipAuto(lineId, mk) {

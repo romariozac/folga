@@ -466,6 +466,13 @@ export function parseText(text, typeHint = null, hints = null) {
       continue;
     }
     if (skip && /limites? de credito|lancamentos:|lancamentos internacionais|resumo da fatura/.test(nl)) skip = false;
+    // extrato do Itaú com boleto agendado: começa por “Lançamentos futuros” (que não aconteceram e ficam de fora) e
+    // depois vem a seção “Lançamentos”, com o que aconteceu. Antes o app pulava o extrato inteiro e dizia que não
+    // havia lançamentos
+    if (skip && /^(lancamentos|lancamentos do periodo|movimentacoes|movimentacao da conta)$/.test(nl.trim())) {
+      skip = false;
+      continue;
+    }
     if (skip) continue;
     for (const part of segments(raw.replace(/\s+/g, ' ').trim())) {
       const line = part.trim();

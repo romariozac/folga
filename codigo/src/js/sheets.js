@@ -366,14 +366,22 @@ export function openBill(lineId, mk) {
       ? 'Marque se o resto ainda vai entrar. Se veio menor mesmo, deixe desmarcado.'
       : `Marque se ficou faltando pagar (por exemplo, só parte da fatura). Se a conta veio menor, deixe desmarcado.${M.isCardBill(line) ? ' No banco, o que fica da fatura entra no rotativo, com juros: a próxima vem maior.' : ''}`;
   const v0 = tx ? tx.v : line.amount;
+  // conta de um mês anterior que ficou em aberto: dá para marcar agora ou dizer que não vai pagar (ou receber)
+  const late = !tx && mk < curMk();
+  const lateTxt =
+    line.kind === 'receita'
+      ? `Não entrou em ${U.monthName(mk)}. Enquanto estiver em aberto, conta na sobra prevista deste mês.`
+      : `Venceu em ${U.monthName(mk)} e não foi marcada como paga. Enquanto estiver em aberto, conta na sobra prevista deste mês.`;
   openSheet(
     `${sheetHead(esc(line.name), `${M.recText(line)} · ${U.monthLabel(mk)}`)}
+    ${late ? `<p class="card-sub late-note"><span class="flag-ic crit">!</span> ${lateTxt}</p>` : ''}
     <form class="form">
       <label class="field"><span>${q}</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" value="${U.moneyInput(v0)}" required></div><small class="help">Previsto: ${money(line.amount)}</small></label>
       <label class="tog rest-tog" data-rest-wrap ${A.canRest(line, v0) ? '' : 'hidden'}><input type="checkbox" name="rest" ${tx && tx.carry ? 'checked' : ''}><span><span data-rest-txt>${restLabel(v0)}</span><small class="help">${restHelp}</small></span></label>
-      <label class="field"><span>Quando</span><input type="date" name="d" value="${tx ? tx.d : mk === curMk() ? today() : `${mk}-${U.pad(Math.min(line.day || 1, U.daysInMonth(mk)))}`}"></label>
+      <label class="field"><span>Quando</span><input type="date" name="d" value="${tx ? tx.d : mk === curMk() || late ? today() : `${mk}-${U.pad(Math.min(line.day || 1, U.daysInMonth(mk)))}`}"></label>
       <label class="tog"><input type="checkbox" data-auto ${line.auto ? 'checked' : ''}><span>${AUTO_LABEL[line.kind]}</span></label>
       <div class="row-btns">${tx ? '<button type="button" class="btn ghost" data-unpay>Desmarcar</button>' : ''}<button class="btn primary" type="submit">${tx ? 'Salvar' : verb}</button></div>
+      ${late ? `<button type="button" class="btn ghost wide" data-late-skip>${line.kind === 'receita' ? 'Não vou receber' : 'Não vou pagar'}</button>` : ''}
       <button type="button" class="link center" data-edit-line>Editar este item no plano</button>
     </form>`,
     {
@@ -419,6 +427,21 @@ export function openBill(lineId, mk) {
           if (done.includes(line.name)) close();
         });
         el.addEventListener('click', (e) => {
+          if (e.target.closest('[data-late-skip]')) {
+            A.skipLate(lineId, mk, true);
+            close();
+            rerender();
+            toast(`${esc(line.name)} de ${U.monthName(mk)} saiu das contas em aberto.`, {
+              action: {
+                label: 'Desfazer',
+                fn: () => {
+                  A.skipLate(lineId, mk, false);
+                  rerender();
+                },
+              },
+            });
+            return;
+          }
           if (e.target.closest('[data-unpay]')) {
             close();
             unpayBill(lineId, mk);
@@ -542,7 +565,7 @@ export function openCheckin() {
         let body = '';
         if (step === 0) {
           const dayNow = new Date().getDate();
-          const pend = c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3));
+          const pend = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk })), ...c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3))];
           body = pend.length
             ? `<p class="card-sub">Contas do plano que já venceram ou vencem nos próximos dias. Um toque marca.</p>${billsByFlowHTML(pend, mk, 'data-ck')}`
             : `<div class="empty ok"><p>${IC.check} Nenhuma conta pendente até aqui.</p></div>`;
