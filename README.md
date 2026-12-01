@@ -80,6 +80,10 @@ Botão **+** → ícone ⬇︎, ou *Ajustes › Importar extrato ou fatura*.
 - **Categoriza sozinho**, nesta ordem: regras que aprendeu com você → seu histórico → mais de mil lojas e serviços
   conhecidos (iFood, Uber, Netflix, Drogasil, Assaí, postos, concessionárias de luz e água…), inclusive abreviados
   como na fatura (“SUPERM BOM PRECO”, “PANIF ESTRELA”, “RAIA123”).
+- **O que ele fez, à vista:** na primeira tela, os quadros *categorizados sozinhos*, *perguntas para você* e *ignorados ou
+  repetidos* abrem, ao tocar, a lista do que está em cada um (uma pergunta tocada abre direto; um ignorado tem **Lançar**).
+  Na revisão, tocar num lançamento dá **Mudar categoria** ou **Não lançar agora** (ele vai para *Ignorados*, com
+  **Lançar** se mudar de ideia), para lançar à mão depois, do seu jeito.
 - **Pergunta só o que ficar em dúvida**, uma pergunta por vez (ex.: “PIX ENVIADO MARIA SILVA, R$ 150: em que categoria entra?”).
   A resposta fica guardada: da próxima vez, “Maria Silva” já entra como *Diarista*, sem perguntar.
 - **Não conta duas vezes:** ignora o pagamento da fatura no extrato do banco (os gastos entram pela própria fatura),

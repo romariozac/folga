@@ -3533,12 +3533,35 @@ textarea.dump {
   gap: 8px;
 }
 .imp-stats li {
-  display: grid;
-  gap: 2px;
-  padding: 12px;
   border-radius: 16px;
   background: var(--fill);
+}
+/* cada quadro abre a lista do que está nele */
+.imp-stat {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: center;
+  cursor: pointer;
+}
+.imp-stat:disabled {
+  cursor: default;
+}
+.imp-stats li.on {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.imp-peek {
+  margin-top: 4px;
+}
+.row-btns.col {
+  flex-direction: column;
 }
 .imp-stats b {
   font-size: 26px;

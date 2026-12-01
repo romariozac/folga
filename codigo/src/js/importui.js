@@ -69,6 +69,7 @@ export function openImport() {
     concAll: false, // "No plano, sem par aqui" aberto
     nudge: null, // conciliação: item que ainda falta responder (destacado)
     qplan: [], // pergunta: itens do plano oferecidos (na ordem dos botões)
+    peek: null, // resumo: lista aberta embaixo dos quadros ('add', 'ask' ou 'ign')
   };
 
   openSheet('<div class="imp"></div>', {
@@ -216,10 +217,11 @@ export function openImport() {
             <button type="button" data-v="conta" class="${st.type === 'conta' ? 'on' : ''}">Extrato da conta</button>
             <button type="button" data-v="cartao" class="${st.type === 'cartao' ? 'on' : ''}">Fatura do cartão</button></div></div>
           <ul class="imp-stats">
-            <li><b>${c.add}</b><span>categorizados sozinhos</span></li>
-            <li class="${c.ask ? 'hl' : ''}"><b>${st.questions.length}</b><span>${st.questions.length === 1 ? 'pergunta' : 'perguntas'} para você</span></li>
-            <li><b>${c.ignore + c.dup}</b><span>ignorados ou repetidos</span></li>
+            ${statHTML('add', c.add, 'categorizados sozinhos')}
+            ${statHTML('ask', st.questions.length, `${st.questions.length === 1 ? 'pergunta' : 'perguntas'} para você`, c.ask > 0)}
+            ${statHTML('ign', c.ignore + c.dup, 'ignorados ou repetidos')}
           </ul>
+          ${peekHTML()}
           ${checkHTML()}
           ${declinedHTML()}
           ${st.items.some((i) => i.moved) ? `<p class="help">${U.plural(st.items.filter((i) => i.moved).length, 'parcela ou crédito com data antiga entra', 'parcelas ou créditos com data antiga entram')} no mês desta fatura, que é quando você paga.</p>` : ''}
@@ -558,6 +560,61 @@ export function openImport() {
           </div>`;
       };
 
+      /** Um quadro do resumo: tocar abre (ou fecha) a lista do que está nele. */
+      const statHTML = (k, n, label, hl = false) =>
+        `<li class="${hl ? 'hl' : ''}${st.peek === k ? ' on' : ''}"><button type="button" class="imp-stat" data-peek="${k}" aria-expanded="${st.peek === k}" ${n ? '' : 'disabled'}><b>${n}</b><span>${label}</span></button></li>`;
+
+      /** Lançamento que não entra (ignorado, repetido ou tirado por você): o motivo e o botão para lançar mesmo assim. */
+      const toggleRow = ({ it, i }) =>
+        `<li class="imp-skip"><span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)} · ${money(it.amount)} · ${esc(it.reason)}</small></span><button type="button" class="btn ghost small" data-include="${i}">Lançar</button></li>`;
+
+      /** A lista do quadro tocado no resumo. */
+      const peekHTML = () => {
+        if (!st.peek) return '';
+        const rows = st.items.map((it, i) => ({ it, i }));
+        if (st.peek === 'add') {
+          const list = rows.filter(({ it }) => it.status === 'add');
+          return `<div class="imp-peek"><ul class="txs">${list.map(({ it, i }) => rowHTML(it, i)).join('')}</ul><p class="help">Toque num lançamento para mudar a categoria ou tirar desta importação.</p></div>`;
+        }
+        if (st.peek === 'ask')
+          return `<div class="imp-peek"><ul class="txs">${st.questions
+            .map((g, qi) => {
+              const it = g[0];
+              const sign = it.kind === 'receita' || it.refund ? '+' : '−';
+              return `<li><button type="button" class="tx" data-askgo="${qi}"><span class="emo">❔</span><span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)}${g.length > 1 ? ` · e mais ${g.length - 1}` : ''} · ${it.kind === 'receita' ? 'entrada' : it.kind === 'invest' ? 'investimento' : 'gasto'}</small></span><span class="tx-amt ${it.kind === 'receita' || it.refund ? 'k-receita' : ''}">${sign}${money(U.sum(g, (x) => x.amount))}</span></button></li>`;
+            })
+            .join('')}</ul><p class="help">Toque numa para responder agora.</p></div>`;
+        const list = rows.filter(({ it }) => it.status === 'ignore' || it.status === 'dup');
+        return `<div class="imp-peek"><ul class="txs">${list.map(toggleRow).join('')}</ul></div>`;
+      };
+
+      /** Tocou num lançamento: mudar a categoria ou tirar desta importação (para lançar à mão depois, se quiser). */
+      const itemMenu = (it) =>
+        new Promise((resolve) => {
+          let done = false;
+          const c = it.cat ? M.catById(S(), it.cat) : { emoji: '❔', name: 'Sem categoria' };
+          const sign = it.kind === 'receita' || it.refund ? '+' : '−';
+          openSheet(
+            `<div class="dialog"><h2>${esc(it.desc)}</h2><p>${sign}${money(it.amount)} · ${U.dayLabel(it.date)} · ${c.emoji} ${esc(it.billName ? `🔗 ${it.billName}` : c.name)}</p>
+            <div class="row-btns col"><button type="button" class="btn primary wide" data-a="cat">Mudar categoria</button><button type="button" class="btn ghost wide" data-a="drop">Não lançar agora</button></div>
+            <p class="help">Fora desta importação, ele fica em “Ignorados”, com o botão Lançar se você mudar de ideia. Para lançar à mão, use o +.</p></div>`,
+            {
+              cls: 'sheet-dialog',
+              onMount: (el, close) =>
+                el.addEventListener('click', (e) => {
+                  const b = e.target.closest('[data-a]');
+                  if (!b) return;
+                  done = true;
+                  resolve(b.dataset.a);
+                  close();
+                }),
+              onClose: () => {
+                if (!done) resolve(null);
+              },
+            }
+          );
+        });
+
       const rowHTML = (it, i, extra = '') => {
         const c = it.cat ? M.catById(S(), it.cat) : { emoji: '❔', name: 'Sem categoria' };
         const sign = it.kind === 'receita' || it.refund ? '+' : '−';
@@ -578,8 +635,6 @@ export function openImport() {
         const showN = st.open.add ? add.length : Math.min(add.length, 8);
         const wrong = wrongOf();
         const drop = st.dropWrong ? wrong.length : 0;
-        const toggleRow = ({ it, i }) =>
-          `<li class="imp-skip"><span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)} · ${money(it.amount)} · ${esc(it.reason)}</small></span><button type="button" class="btn ghost small" data-include="${i}">Lançar</button></li>`;
         return `${sheetHead('Tudo pronto para lançar', `${st.parsed.bank ? st.parsed.bank + ' · ' : ''}${st.source} · ${TYPE_LABEL[st.type]}`)}
           <div class="totals imp-totals">
             <div><span>Gastos</span><b>${m0(gastos)}</b></div>
@@ -599,7 +654,7 @@ export function openImport() {
               ? `<label class="tog"><input type="checkbox" data-replace ${st.replace ? 'checked' : ''}><span>Trocar ${m0(st.acertos.total)} de acertos aproximados (de ${U.dayLabel(st.acertos.from).toLowerCase()} a ${U.dayLabel(st.acertos.to).toLowerCase()}) pelos valores reais</span></label>`
               : ''
           }
-          <h3 class="group">Lançamentos<span>toque para mudar a categoria</span></h3>
+          <h3 class="group">Lançamentos<span>toque para mudar ou tirar</span></h3>
           <ul class="txs">${add.slice(0, showN).map(({ it, i }) => rowHTML(it, i)).join('')}</ul>
           ${add.length > showN ? `<button type="button" class="link" data-open="add">Ver todos (${add.length})</button>` : ''}
           ${ign.length ? `<h3 class="group">Ignorados<span>${ign.length}</span></h3>${st.open.ign ? `<ul class="txs">${ign.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="ign">Ver por quê</button>`}` : ''}
@@ -634,7 +689,16 @@ export function openImport() {
         st.q = '';
         st.more = false;
         vibrate(8);
-        if (st.qi < st.questions.length - 1) st.qi++;
+        const n = st.questions.length;
+        let k = -1;
+        for (let j = 1; j <= n; j++) {
+          const q = (st.qi + j) % n;
+          if (st.questions[q].some((it) => it.status === 'ask')) {
+            k = q;
+            break;
+          }
+        }
+        if (k >= 0) st.qi = k;
         else st.step = 'review';
         draw();
       };
@@ -820,14 +884,41 @@ export function openImport() {
           draw();
           return;
         }
+        const pk = t('[data-peek]');
+        if (pk) {
+          st.peek = st.peek === pk.dataset.peek ? null : pk.dataset.peek;
+          draw(true);
+          return;
+        }
+        const ag = t('[data-askgo]');
+        if (ag) {
+          st.qi = +ag.dataset.askgo;
+          st.q = '';
+          st.more = false;
+          st.step = 'ask';
+          draw();
+          return;
+        }
         const ch = t('[data-change]');
         if (ch) {
           const it = st.items[+ch.dataset.change];
+          const act = await itemMenu(it);
+          if (act === 'drop') {
+            if (it.link) {
+              IM.setLink(it, false);
+              it.decided = true;
+            }
+            Object.assign(it, { status: 'ignore', reason: 'Você tirou desta importação' });
+            draw(true);
+            toast(`${esc(it.desc)} não vai ser lançado agora.`);
+            return;
+          }
+          if (act !== 'cat') return;
           const cat = await pickCategory(it.kind, { title: 'Mudar categoria', sub: it.desc });
           if (cat) {
             Object.assign(it, { cat, how: 'você' });
             if (it.key) st.learned.set(`${it.kind}:${it.key}`, cat);
-            draw();
+            draw(true);
           }
           return;
         }
@@ -842,7 +933,7 @@ export function openImport() {
           if (!cat) cat = await pickCategory(it.kind, { title: 'Categoria', sub: it.desc });
           if (cat) {
             Object.assign(it, { cat, status: 'add', how: 'você' });
-            draw();
+            draw(true);
           }
           return;
         }
