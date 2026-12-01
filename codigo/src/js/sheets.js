@@ -992,18 +992,25 @@ export function openBankCheck(mk) {
   const why = '<p class="help bank-why">As compras no cartão saem do saldo do app no dia da compra: é o dinheiro do mês que vai pagá-las. No banco, só saem quando a fatura é paga.</p>';
   const sub = isCur ? `Hoje, ${dm(today())}` : `No fim de ${U.monthName(mk)}`;
   let body;
+  // o banco não fica negativo (fora o limite da conta): se a conta dá banco negativo, o cartão em aberto está menor do
+  // que é (ele inclui tudo o que foi comprado no cartão e ainda não foi pago)
+  const short = !!co && !co.before && app + co.open < 0;
   if (co && !co.before) {
-    body = `<table class="md-table ledger bank-table"><tbody>${row('', 'Saldo no app', app)}${row('+', 'No cartão, ainda não pago', co.open)}</tbody><tfoot>${row('=', 'Deve estar no banco', app + co.open)}</tfoot></table>
+    body = `${
+      short
+        ? `<div class="warn-box bank-warn"><span class="flag-ic crit">!</span><div>O banco não fica negativo (fora o limite da conta). Então o cartão em aberto parece menor do que é: ele precisa incluir tudo o que você comprou no cartão e ainda não pagou, pelo menos ${money(-app)}. Informe o saldo do banco para corrigir.</div></div>`
+        : ''
+    }<table class="md-table ledger bank-table"><tbody>${row('', 'Saldo no app', app)}${row('+', 'No cartão, ainda não pago', co.open)}</tbody><tfoot>${row('=', 'Deve estar no banco', app + co.open)}</tfoot></table>
       <p class="card-sub bank-sub">De onde vem o cartão em aberto</p>
       <table class="md-table ledger bank-table bank-from"><tbody>${row('', `Em aberto em ${dm(co.start.d)} (você informou)`, co.start.v)}${row('+', 'Compras no cartão depois', co.buys)}${row('−', 'Faturas pagas (importação)', co.paid)}</tbody></table>
       ${why}
       ${
         isCur
-          ? `<button type="button" class="btn ghost wide" data-diff>O banco mostra outro valor</button>
-      <div class="form bank-diff" data-diff-box hidden>
+          ? `<button type="button" class="btn ghost wide" data-diff ${short ? 'hidden' : ''}>O banco mostra outro valor</button>
+      <div class="form bank-diff" data-diff-box ${short ? '' : 'hidden'}>
         <label class="field"><span>Quanto o banco mostra hoje?</span><div class="money-in"><span>R$</span><input name="bank" inputmode="decimal" placeholder="0,00"></div><small class="help">Para saldo negativo, comece com o sinal de menos.</small></label>
         <p class="help" data-diff-txt></p>
-        <div class="row-btns" data-diff-acts hidden><button type="button" class="btn ghost" data-fix="card">Corrigir o cartão</button><button type="button" class="btn primary" data-fix="app">Corrigir o saldo do app</button></div>
+        <div class="row-btns" data-diff-acts hidden><button type="button" class="btn ${short ? 'primary' : 'ghost'}" data-fix="card">Corrigir o cartão</button><button type="button" class="btn ${short ? 'ghost' : 'primary'}" data-fix="app">Corrigir o saldo do app</button></div>
       </div>`
           : ''
       }`;
@@ -1017,7 +1024,7 @@ export function openBankCheck(mk) {
         isCur
           ? `<form class="form" data-start>
         <label class="field"><span>No cartão, ainda não pago hoje</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" placeholder="0,00"></div>
-        <small class="help">No app do cartão: a fatura fechada que você ainda não pagou mais a fatura aberta (o que já comprou). Não conte as parcelas futuras: cada uma entra no mês da fatura dela.</small></label>
+        <small class="help">No app do cartão: a fatura fechada que você ainda não pagou mais a fatura aberta (o que já comprou). Não conte as parcelas futuras: cada uma entra no mês da fatura dela.${app < 0 ? ` Como o saldo no app está em ${money(app)}, o cartão em aberto é de pelo menos ${money(-app)}: o banco não fica negativo.` : ''}</small></label>
         <button class="btn primary wide" type="submit">Salvar</button>
       </form>`
           : '<p class="help">Abra o mês atual para informar.</p>'

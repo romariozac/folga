@@ -241,6 +241,10 @@ De onde vem o cartão em aberto
   fatura) é anotado e abate o que está em aberto; o mesmo pagamento nos dois conta uma vez.
 - **O banco mostra outro valor?** Digite o saldo do banco: a tela mostra a diferença e corrige o cartão em aberto ou o
   saldo do app (os meses se ajustam juntos), com **Desfazer**.
+- **Saldo do app negativo** é normal quando as compras do mês no cartão passaram do que entrou: a diferença é paga com o
+  dinheiro do mês seguinte, no vencimento da fatura. Mas o banco não fica negativo (fora o limite da conta): se a conta
+  der “deve estar no banco” negativo, a janela avisa que o cartão em aberto está menor do que é (precisa ser pelo menos o
+  saldo negativo do app), já abre o campo do saldo do banco e destaca **Corrigir o cartão**.
 
 ## Conta que não foi paga (ou não entrou) no mês
 
