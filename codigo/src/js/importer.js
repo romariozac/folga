@@ -827,19 +827,23 @@ const PLAN_WORDS =
   );
 
 /** Contas do plano (não as verbas) de um mês, com o pagamento já marcado, se houver. */
-export function billsOf(S, mk) {
-  const txs = M.txOf(S, mk);
+export function billsOf(S, mk, idx = M.payIndex(S)) {
+  // o pagamento pode estar noutro mês (regime de caixa: pago adiantado ou com atraso); txMk diz onde
   return S.core.plan
     .filter((l) => l.type !== 'verba' && M.occurs(l, mk))
-    .map((l) => ({ key: `${l.id}@${mk}`, line: l, mk, due: l.day ? `${mk}-${U.pad(Math.min(l.day, U.daysInMonth(mk)))}` : null, tx: txs.find((t) => t.p === l.id) || null }));
+    .map((l) => {
+      const pay = M.billPay(S, l.id, mk, idx);
+      return { key: `${l.id}@${mk}`, line: l, mk, due: l.day ? `${mk}-${U.pad(Math.min(l.day, U.daysInMonth(mk)))}` : null, tx: pay ? pay.t : null, txMk: pay ? pay.mk : null };
+    });
 }
 
 /** Índices usados para dar nota aos pares. */
 export function concContext(S) {
   const matcher = M.buildMatcher(S);
   const months = new Map();
+  const idx = M.payIndex(S);
   const billsAt = (mk) => {
-    if (!months.has(mk)) months.set(mk, billsOf(S, mk));
+    if (!months.has(mk)) months.set(mk, billsOf(S, mk, idx));
     return months.get(mk);
   };
   // de quem vieram os pagamentos já conciliados de cada conta ("JOAO SILVA" foi o aluguel da última vez)
@@ -896,6 +900,9 @@ export function scorePair(S, it, b, cx) {
   } else if (rel <= 0.1) s = 2;
   else if (rel <= 0.4) s = 0;
   else return null;
+  // a conta já foi marcada como paga num dia longe deste lançamento (aluguel de novembro marcado em 05/11 e um Pix de
+  // 30/11): é mais provável que ele pague outra conta (a de dezembro) do que seja o mesmo pagamento
+  if (paid && paid.d && Math.abs(U.daysBetween(paid.d, it.date)) > 15) s -= 3;
   const dd = b.due ? Math.abs(U.daysBetween(it.date, b.due)) : 99;
   if (b.mk === U.mkOf(it.date)) {
     if (dd <= 5) {
@@ -1000,7 +1007,7 @@ export function setLink(it, on) {
     it.pre = { status: it.status, cat: it.cat, how: it.how, reason: it.reason };
     const m = it.match;
     // carry: mandar o resto (pagou menos que o previsto) para o mês seguinte; vem marcado se a marcação já mandava
-    if (m.type === 'bill') Object.assign(it, { status: 'add', cat: m.line.cat, how: 'plano', p: m.line.id, billName: m.line.name, billMk: m.mk, replaces: m.tx ? { mk: m.mk, id: m.tx.id } : null, carry: !!(m.tx && m.tx.carry) });
+    if (m.type === 'bill') Object.assign(it, { status: 'add', cat: m.line.cat, how: 'plano', p: m.line.id, billName: m.line.name, billMk: m.mk, replaces: m.tx ? { mk: m.txMk || m.mk, id: m.tx.id } : null, carry: !!(m.tx && m.tx.carry) });
     else Object.assign(it, { status: 'dup', reason: `Você já lançou: ${m.name} em ${U.dayLabel(m.tx.d).toLowerCase()}`, dupOf: m.tx.id });
     it.link = true;
   } else {
@@ -1083,16 +1090,18 @@ export function doubledIn(S, mk, { unpaid = true } = {}) {
   const imported = [];
   for (const m of [U.addMonths(mk, -1), mk, U.addMonths(mk, 1)]) for (const t of M.txOf(S, m)) if (t.im && !t.p && !t.ap && t.v > 0) imported.push({ t, mk: m });
   if (!imported.length) return [];
-  const marks = M.txOf(S, mk);
+  const idx = M.payIndex(S);
   // primeiro um filtro barato (tipo e valor perto), para não dar nota a tudo com tudo
   const close = (a, b) => Math.abs(a - b) <= Math.max(100, a * 0.4);
   const todo = [];
   for (const line of plan) {
-    const mark = marks.find((t) => t.p === line.id) || null;
+    const pay = M.billPay(S, line.id, mk, idx);
+    const mark = pay ? pay.t : null;
+    const markMk = pay ? pay.mk : null;
     if (mark && (mark.im || mark.ap)) continue;
     if (!mark && !unpaid) continue;
     const cands = imported.filter(({ t }) => t.k === line.kind && (close(t.v, line.amount) || (mark && close(t.v, mark.v))));
-    if (cands.length) todo.push({ line, mark, cands });
+    if (cands.length) todo.push({ line, mark, markMk, cands });
   }
   if (!todo.length) return [];
   const cx = concContext(S);
@@ -1102,7 +1111,7 @@ export function doubledIn(S, mk, { unpaid = true } = {}) {
     if (!gid.has(c)) gid.set(c, M.groupId(S, c));
     return gid.get(c);
   };
-  for (const { line, mark, cands } of todo) {
+  for (const { line, mark, markMk, cands } of todo) {
     const b = { key: `${line.id}@${mk}`, line, mk, due: line.day ? `${mk}-${U.pad(Math.min(line.day, U.daysInMonth(mk)))}` : null, tx: mark };
     const lt = cx.toksOf(line.name);
     const seen = cx.keys.get(line.id);
@@ -1120,7 +1129,7 @@ export function doubledIn(S, mk, { unpaid = true } = {}) {
       if (!maybe) continue;
       const it = { date: t.d, desc: t.n || '', amount: t.v, kind: t.k, cat: t.c, how: 'regra', key: merchantKey(t.n || ''), nd: norm(t.n || '') };
       const r = scorePair(S, it, b, cx);
-      if (r && r.idn && r.s >= CONC_LINK) pairs.push({ key, line, mk, mark, tx: t, txMk, s: r.s, why: r.why });
+      if (r && r.idn && r.s >= CONC_LINK) pairs.push({ key, line, mk, mark, markMk, tx: t, txMk, s: r.s, why: r.why });
     }
   }
   // primeiro os pares mais certos; na lista, o que está em dobro de verdade vem antes

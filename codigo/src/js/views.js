@@ -168,22 +168,32 @@ function dueText(line, mk, kind) {
   return `vence dia ${d}`;
 }
 
-export function billRowHTML({ line, tx, mk: own }, mk, attr = 'data-act') {
+export function billRowHTML({ line, tx, mk: own, guess }, mk, attr = 'data-act') {
   // conta de um mês anterior que ficou em aberto (aparece junto com as deste mês)
   if (own) mk = own;
   const cat = M.catById(S(), line.cat);
   const verb = line.kind === 'receita' ? 'Recebi' : line.kind === 'invest' ? 'Guardei' : 'Paguei';
   const doneVerb = line.kind === 'receita' ? 'Recebido' : line.kind === 'invest' ? 'Guardado' : 'Pago';
   const par = M.parcelaOf(line, mk);
-  const sub = tx ? `${tx.auto ? 'Automático' : tx.im ? 'Do extrato' : doneVerb} · ${U.dayLabel(tx.d).toLowerCase()}` : dueText(line, mk, line.kind) + (line.auto ? ' · automático' : '');
+  // pagamento parecido, ainda sem confirmar: diz qual lançamento é e pede “Confirmar” (o toque na linha dá “Não é”)
+  const g = !tx && guess && guess.length ? guess : null;
+  const gv = g ? U.sum(g, (t) => t.v) : 0;
+  const gTxt = g ? `<span class="due guess">${mk < curMk() ? `${U.monthShort(mk)} · ` : ''}${line.kind === 'receita' ? 'parece recebida' : 'parece paga'}: ${esc(g[0].n || M.catById(S(), g[0].c).name)}${g.length > 1 ? ` e mais ${g.length - 1}` : ''}, ${U.dayLabel(g[0].d).toLowerCase()} · confirme</span>` : '';
+  const paidWhen = tx ? (tx.pm ? ` (em ${U.monthName(U.mkOf(tx.d))})` : '') : '';
+  const sub = tx ? `${tx.auto ? 'Automático' : tx.im ? 'Do extrato' : doneVerb} · ${U.dayLabel(tx.d).toLowerCase()}${paidWhen}` : g ? gTxt : dueText(line, mk, line.kind) + (line.auto ? ' · automático' : '');
   const a = (act) => `${attr}="${act}" data-line="${line.id}" data-mk="${mk}"`;
-  return `<li class="bill ${tx ? 'done' : ''} k-${line.kind}">
+  const tick = tx
+    ? `<button class="tick on" ${a('bill-undo')} aria-label="Desmarcar ${esc(line.name)}">${IC.check}</button>`
+    : g
+      ? `<button class="tick guess" ${a('bill-confirm')} aria-label="Confirmar o pagamento de ${esc(line.name)}">Confirmar</button>`
+      : `<button class="tick" ${a('bill-pay')} aria-label="${verb}: ${esc(line.name)}">${verb}</button>`;
+  return `<li class="bill ${tx ? 'done' : ''}${g ? ' guessed' : ''} k-${line.kind}">
     <button class="bill-main" ${a('bill-open')}>
       <span class="emo">${cat.emoji}</span>
       <span class="bill-txt"><b>${esc(line.name)}</b><small>${sub}${par ? ` · ${par.n}/${par.total}` : ''}</small></span>
-      <span class="bill-amt">${line.kind === 'receita' ? '+' : ''}${m0(tx ? tx.v : line.amount)}</span>
+      <span class="bill-amt">${line.kind === 'receita' ? '+' : ''}${m0(tx ? tx.v : g ? gv : line.amount)}</span>
     </button>
-    <button class="tick ${tx ? 'on' : ''}" ${a(tx ? 'bill-undo' : 'bill-pay')} aria-label="${tx ? 'Desmarcar ' : verb + ': '}${esc(line.name)}">${tx ? IC.check : verb}</button>
+    ${tick}
   </li>`;
 }
 
@@ -202,16 +212,19 @@ function isLate(line, mk) {
 
 /** Faixa de uma parte das contas que abre e fecha: quantas faltam, quanto e se alguma já venceu. */
 function billsFlowTitle(f, items, mk, open) {
-  const pend = items.filter((b) => !b.tx);
+  // as que parecem pagas por um lançamento só pedem confirmação: não entram no que falta
+  const conf = items.filter((b) => !b.tx && b.guess && b.guess.length).length;
+  const pend = items.filter((b) => !b.tx && !(b.guess && b.guess.length));
   const n = pend.length;
   const left = U.sum(pend, (b) => b.line.amount);
   const late = f.k === 'despesa' ? pend.filter((b) => isLate(b.line, b.mk || mk)).length : 0;
   const allDone = { receita: 'tudo recebido', despesa: 'tudo pago', invest: 'tudo guardado' }[f.k];
   const amt = n ? `${f.k === 'receita' ? '+' : ''}${m0(left)}` : '';
   const lateTxt = late ? `${late} ${late === 1 ? 'vencida' : 'vencidas'}` : '';
-  const say = [n ? `${n === 1 ? 'falta' : 'faltam'} ${n}, ${amt}` : allDone, lateTxt].filter(Boolean).join(', ');
+  const confTxt = conf ? `${conf} a confirmar` : '';
+  const say = [n ? `${n === 1 ? 'falta' : 'faltam'} ${n}, ${amt}` : conf ? '' : allDone, lateTxt, confTxt].filter(Boolean).join(', ');
   return `<h3 class="flow-title"><button class="flow-head flow-btn" data-act="bills-toggle" data-k="${f.k}" aria-expanded="${open}" aria-label="${f.bill}: ${say}. ${open ? 'Fechar' : 'Abrir'}">
-    <i class="sw ${f.cls}"></i><span class="flow-name"><b>${f.bill}</b><small>${n ? `${n === 1 ? 'falta' : 'faltam'} ${n}` : allDone}</small>${lateTxt ? `<span class="flow-late"><span class="flag-ic crit">!</span>${lateTxt}</span>` : ''}</span><span class="flow-amt">${n ? amt : `<span class="flow-ok">${IC.check}</span>`}</span><span class="chev ${open ? 'up' : ''}">${IC.right}</span>
+    <i class="sw ${f.cls}"></i><span class="flow-name"><b>${f.bill}</b><small>${[n ? `${n === 1 ? 'falta' : 'faltam'} ${n}` : conf ? '' : allDone, confTxt].filter(Boolean).join(' · ')}</small>${lateTxt ? `<span class="flow-late"><span class="flag-ic crit">!</span>${lateTxt}</span>` : ''}</span><span class="flow-amt">${n ? amt : `<span class="flow-ok">${IC.check}</span>`}</span><span class="chev ${open ? 'up' : ''}">${IC.right}</span>
   </button></h3>`;
 }
 
@@ -236,10 +249,12 @@ export function billsByFlowHTML(list, mk, attr = 'data-act', fold = false) {
 function billsHTML(c) {
   const done = c.bills.filter((b) => b.tx).length;
   // as que ficaram em aberto nos meses anteriores vêm primeiro, junto com as deste mês
-  const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk })), ...c.bills];
+  const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...c.bills];
+  const lateOpen = c.late.filter((x) => !x.guess);
+  const months = (arr) => U.listPT([...new Set(arr.map((x) => U.monthName(x.mk)))]);
   return `<section class="card ${reveal()}">
     <div class="card-head"><h2>Contas do mês</h2><span class="pill">${done} de ${c.bills.length}</span></div>
-    ${c.late.length ? `<p class="card-sub">${U.plural(c.late.length, 'conta', 'contas')} de ${U.listPT([...new Set(c.late.map((x) => U.monthName(x.mk)))])} ainda em aberto: ${c.late.length === 1 ? 'entra' : 'entram'} na sobra prevista até você marcar ou dizer que não vai pagar.</p>` : ''}
+    ${lateOpen.length ? `<p class="card-sub">${U.plural(lateOpen.length, 'conta', 'contas')} de ${months(lateOpen)} ainda em aberto: ${lateOpen.length === 1 ? 'entra' : 'entram'} na sobra prevista até você marcar ou dizer que não vai pagar.</p>` : ''}
     ${billsByFlowHTML(list, c.mk, 'data-act', true)}
   </section>`;
 }
@@ -251,7 +266,7 @@ export function txRowHTML(t) {
   const sign = t.k === 'receita' || refund ? '+' : t.k === 'despesa' || resg ? '−' : '';
   // conta do plano marcada no “Paguei”/“Recebi”/“Guardei” (não veio do extrato nem foi marcada sozinha)
   const marked = t.p && !t.im && !t.auto && !t.ap ? { receita: 'recebido', invest: 'guardado' }[t.k] || 'pago' : '';
-  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
+  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', t.pm ? `conta de ${U.monthName(t.pm)}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
   return `<li><button class="tx" data-act="tx-open" data-id="${t.id}" data-mk="${t.mk}">
     <span class="emo">${cat.emoji}</span>
     <span class="tx-txt"><b>${esc(t.n || cat.name)}</b><small>${t.n ? esc(cat.name) + ' · ' : ''}${U.dayLabel(t.d)}${tags ? ' · ' + tags : ''}</small></span>
@@ -444,7 +459,7 @@ function doubleHTML(st, mk, cm) {
     .map((d) => {
       const c = M.catById(st, d.line.cat);
       const mark = d.mark ? `${d.mark.auto ? 'marcada sozinha' : 'marcada por você'} · ${U.dayLabel(d.mark.d).toLowerCase()}` : `ainda ${open[d.line.kind]}`;
-      const data = `data-mk="${mk}" data-line="${d.line.id}" data-mark="${d.mark ? d.mark.id : ''}" data-txmk="${d.txMk}" data-tx="${d.tx.id}" data-key="${esc(d.key)}"`;
+      const data = `data-mk="${mk}" data-line="${d.line.id}" data-mark="${d.mark ? d.mark.id : ''}" data-markmk="${d.markMk || ''}" data-txmk="${d.txMk}" data-tx="${d.tx.id}" data-key="${esc(d.key)}"`;
       return `<li class="dbl">
         <div class="cc-row"><span class="cc-tag">Plano</span><span class="cc-txt"><b>${c.emoji} ${esc(d.line.name)}</b><small>${mark}</small></span><span class="cc-amt">${money(d.mark ? d.mark.v : d.line.amount)}</span></div>
         <div class="cc-row"><span class="cc-tag">Extrato</span><span class="cc-txt"><b>${esc(d.tx.n || '')}</b><small>${U.dayLabel(d.tx.d)}</small></span><span class="cc-amt">${money(d.tx.v)}</span></div>

@@ -69,9 +69,12 @@ export function checkVisao(events) {
   if (M.projection(st, curMk(), 12).every((r) => r.saldo >= 0)) G.giveBadge(st.core, 'visao', events);
 }
 
-export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, mk = null }) {
+export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm = null }) {
   const st = S();
-  const m = mk || U.mkOf(d);
+  // regime de caixa: o lançamento fica no mês da data (quando o dinheiro entrou ou saiu); pm = o mês da conta do plano
+  // que ele paga, quando é outro (a conta de novembro paga em dezembro)
+  const m = U.mkOf(d);
+  if (pm === m) pm = null;
   // guardou numa meta (ou na reserva) que está no plano e ainda não foi marcada neste mês: conta como o “Guardei” do mês
   if (!p && k === 'invest' && v > 0) {
     const due = M.monthCalc(st, m).bills.find((b) => !b.tx && b.line.kind === 'invest' && b.line.cat === c);
@@ -81,6 +84,7 @@ export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, mk =
   const t = { id: U.uid(), d, v: Math.round(v), k, c, t: Date.now() };
   if (n && n.trim()) t.n = n.trim().slice(0, 80);
   if (p) t.p = p;
+  if (pm) t.pm = pm;
   if (ap) t.ap = 1;
   bucket.tx.push(t);
   const events = [];
@@ -100,7 +104,7 @@ export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, mk =
   }
   if (M.reserveIds(st).has(c)) checkReserve(events);
   if (k === 'invest') checkGoals(events);
-  if (p) checkAllBills(m, events);
+  if (p) checkAllBills(pm || m, events);
   store.save(['core', 'm-' + m]);
   return { t, m, events };
 }
@@ -131,10 +135,14 @@ export function updateTx(m, id, patch) {
   const st = S();
   const b = st.months[m];
   const t = b && b.tx.find((x) => x.id === id);
-  if (!t) return;
+  if (!t) return m;
+  const bm = t.p ? t.pm || m : null; // mês da conta que ele paga
   Object.assign(t, patch);
   if (!t.n) delete t.n;
-  const nm = t.p ? m : U.mkOf(t.d);
+  // regime de caixa: mudou a data para outro mês, o lançamento vai junto; continua pagando a conta do mês dela
+  const nm = U.mkOf(t.d);
+  if (t.p && bm !== nm) t.pm = bm;
+  else delete t.pm;
   const keys = ['m-' + m];
   if (nm !== m) {
     b.tx = b.tx.filter((x) => x.id !== id);
@@ -142,6 +150,7 @@ export function updateTx(m, id, patch) {
     keys.push('m-' + nm);
   }
   store.save(keys);
+  return nm;
 }
 
 export function findTx(m, id) {
@@ -152,10 +161,10 @@ export function findTx(m, id) {
 export const lineById = (id) => S().core.plan.find((l) => l.id === id);
 
 export function payBill(line, mk, amount = line.amount, d = null) {
-  // a data é a de hoje (quando foi marcada), também para a conta de um mês anterior paga com atraso: ela continua
-  // contando no mês dela, mas o lançamento mostra quando foi paga
+  // regime de caixa: a data é a de hoje (quando foi marcada, ou a escolhida) e o lançamento fica no mês dela; a conta de
+  // um mês anterior paga com atraso entra no mês em que o dinheiro saiu, ligada à conta (pm)
   const date = d || today();
-  return addTx({ v: amount, k: line.kind, c: line.cat, d: date, n: line.name, p: line.id, mk });
+  return addTx({ v: amount, k: line.kind, c: line.cat, d: date, n: line.name, p: line.id, pm: mk });
 }
 
 export function completeCheckin() {
@@ -226,10 +235,9 @@ export function splitLine(old, edited, mk) {
   else st.core.plan.push(neu);
   const keys = ['core'];
   for (const m of Object.keys(st.months)) {
-    if (m < mk) continue;
     let moved = false;
     for (const t of st.months[m].tx || [])
-      if (t.p === cur.id) {
+      if (t.p === cur.id && (t.pm || m) >= mk) {
         t.p = neu.id;
         moved = true;
       }
@@ -452,7 +460,7 @@ export function concludeGoal(id, { used = true } = {}) {
   const undo = { id, line: line ? { ...line } : null };
   if (line) {
     const mk = curMk();
-    const paidNow = M.txOf(st, mk).some((t) => t.p === line.id);
+    const paidNow = !!M.billPay(st, line.id, mk);
     const end = paidNow ? mk : U.addMonths(mk, -1);
     if (end < line.start) st.core.plan = st.core.plan.filter((l) => l !== line);
     else line.end = end;
@@ -559,12 +567,12 @@ export function planilhaCSV(fromMk) {
 export function lancamentosCSV() {
   const st = S();
   // “No saldo”: o efeito de cada lançamento no saldo (entra +, sai −; estorno e resgate com o sinal certo), para a soma
-  // da coluna na planilha bater com o saldo do app. “Mês” é o mês em que ele conta (a conta paga adiantado conta no
-  // mês dela)
-  const rows = [['Data', 'Mês', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'No saldo', 'Aproximado']];
+  // da coluna na planilha bater com o saldo do app. “Mês”: o mês em que ele conta (regime de caixa: o da data);
+  // “Conta de”: o mês da conta do plano que ele pagou, quando é outro (paga adiantado ou com atraso)
+  const rows = [['Data', 'Mês', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'No saldo', 'Conta de', 'Aproximado']];
   for (const mk of Object.keys(st.months).sort()) {
     for (const t of st.months[mk].tx.slice().sort((a, b) => a.d.localeCompare(b.d))) {
-      rows.push([t.d.split('-').reverse().join('/'), U.monthShortYear(mk), M.KIND_LABEL[t.k], M.catPath(st, t.c), t.n || '', csvNum(t.v), csvNum(t.k === 'receita' ? t.v : -t.v), t.ap ? 'sim' : '']);
+      rows.push([t.d.split('-').reverse().join('/'), U.monthShortYear(mk), M.KIND_LABEL[t.k], M.catPath(st, t.c), t.n || '', csvNum(t.v), csvNum(t.k === 'receita' ? t.v : -t.v), t.pm ? U.monthShortYear(t.pm) : '', t.ap ? 'sim' : '']);
     }
   }
   return toCSV(rows);
@@ -648,6 +656,7 @@ export function autoPayDue() {
   const since = U.mkOf(st.core.settings.createdAt || today());
   const done = [];
   const keys = new Set();
+  const idx = M.payIndex(st);
   for (const mk of [U.addMonths(cm, -1), cm]) {
     if (mk < since) continue;
     for (const l of st.core.plan) {
@@ -656,7 +665,7 @@ export function autoPayDue() {
       if (mk === cm && d > dayNow) continue;
       if (st.core.autoSkip[`${l.id}@${mk}`]) continue;
       const id = `auto-${l.id}-${mk}`;
-      if (M.txOf(st, mk).some((t) => t.p === l.id || t.id === id)) continue;
+      if (M.billPay(st, l.id, mk, idx) || M.txOf(st, mk).some((t) => t.id === id)) continue;
       (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push({ id, d: `${mk}-${U.pad(d)}`, v: l.amount, k: l.kind, c: l.cat, n: l.name, p: l.id, auto: 1, t: Date.now() });
       done.push(l.name);
       keys.add('m-' + mk);
@@ -664,6 +673,47 @@ export function autoPayDue() {
   }
   if (keys.size) store.save([...keys]);
   return done;
+}
+
+/**
+ * Pagamento parecido (lançado pelo “+” ou vindo do extrato sem ligar): “É este” liga os lançamentos à conta do mês mk,
+ * com a categoria dela. Devolve o que desfaz.
+ */
+export function confirmGuess(lineId, mk) {
+  const st = S();
+  const line = lineById(lineId);
+  const list = line ? M.guessFor(st, lineId, mk) : [];
+  if (!list.length) return null;
+  const before = list.map((t) => ({ t, c: t.c }));
+  for (const t of list) {
+    t.p = line.id;
+    t.c = line.cat;
+  }
+  store.save(['m-' + mk]);
+  return { mk, before };
+}
+
+export function undoConfirmGuess(u) {
+  for (const { t, c } of u.before) {
+    delete t.p;
+    t.c = c;
+  }
+  store.save(['m-' + u.mk]);
+}
+
+/** “Não é”: o lançamento parecido não paga esta conta; ela volta a ficar em aberto. Devolve as chaves (para desfazer). */
+export function rejectGuess(lineId, mk) {
+  const s = S().core.settings;
+  const keys = M.guessFor(S(), lineId, mk).map((t) => `${lineId}@${mk}|${t.id}`);
+  s.presumeSkip = [...(s.presumeSkip || []).filter((k) => !keys.includes(k)), ...keys].slice(-300);
+  store.save(['core']);
+  return keys;
+}
+
+export function undoRejectGuess(keys) {
+  const s = S().core.settings;
+  s.presumeSkip = (s.presumeSkip || []).filter((k) => !keys.includes(k));
+  store.save(['core']);
 }
 
 /** Conta vencida de um mês anterior: “Não vou pagar” (ou “Não vou receber”) tira ela do que ainda falta; desfazer devolve. */
@@ -704,7 +754,7 @@ export function setRest(line, mk, tx, on) {
     st.core.plan.push(l2);
     tx.carry = l2.id;
   }
-  store.save(['core', 'm-' + mk]);
+  store.save(['core', 'm-' + mk, 'm-' + U.mkOf(tx.d)]);
   return l2;
 }
 
@@ -816,53 +866,61 @@ export function snoozeClose(mk) {
 
 // ---------- conciliar depois (no mês) ----------
 /**
- * O lançamento do extrato vira o pagamento da conta do plano (no mês da conta, com a categoria dela); a marcação
- * que havia (à mão ou automática) sai. Devolve o que é preciso para desfazer.
+ * O lançamento do extrato vira o pagamento da conta do plano, com a categoria dela. Regime de caixa: ele continua no
+ * mês dele (quando o dinheiro saiu) e só passa a pagar a conta do mês mk (pm, se for outro). A marcação que havia (à
+ * mão ou automática) sai. Devolve o que é preciso para desfazer.
  */
-export function settleDouble({ mk, lineId, markId = null, txMk, txId }) {
+export function settleDouble({ mk, lineId, markId = null, markMk = null, txMk, txId }) {
   const st = S();
   const line = lineById(lineId);
-  const keys = new Set(['m-' + mk, 'm-' + txMk]);
-  const take = (m, id) => {
-    const b = st.months[m];
-    const t = b && b.tx.find((x) => x.id === id);
-    if (t) b.tx = b.tx.filter((x) => x !== t);
-    return t || null;
-  };
-  const tx = take(txMk, txId);
-  if (!tx || !line) {
-    if (tx) st.months[txMk].tx.push(tx);
-    return null;
+  const b = st.months[txMk];
+  const tx = b && b.tx.find((x) => x.id === txId);
+  if (!tx || !line) return null;
+  const keys = new Set(['m-' + txMk]);
+  const before = { p: tx.p, c: tx.c, pm: tx.pm, carry: tx.carry };
+  let mark = null;
+  const mm = markMk || mk;
+  if (markId && st.months[mm]) {
+    mark = st.months[mm].tx.find((x) => x.id === markId) || null;
+    if (mark) {
+      st.months[mm].tx = st.months[mm].tx.filter((x) => x !== mark);
+      keys.add('m-' + mm);
+    }
   }
-  const mark = markId ? take(mk, markId) : null;
-  const linked = { ...tx, p: line.id, c: line.cat };
-  (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(linked);
+  tx.p = line.id;
+  tx.c = line.cat;
+  if (txMk !== mk) tx.pm = mk;
+  else delete tx.pm;
   // a marcação tinha mandado um resto para o mês seguinte: ele continua, agora com o valor do extrato
   let rest = null;
   if (mark && mark.carry) {
-    linked.carry = mark.carry;
-    const l2 = restLine(linked);
+    tx.carry = mark.carry;
+    const l2 = restLine(tx);
     if (l2) {
       rest = { line: l2, amount: l2.amount };
-      setRest(line, mk, linked, true);
+      setRest(line, mk, tx, true);
     }
   }
   store.save([...keys]);
-  return { mk, txMk, tx, mark, rest };
+  return { mk, txMk, txId, before, mark, markMk: mm, rest };
 }
 
 export function unsettleDouble(u) {
   const st = S();
-  const b = st.months[u.mk];
-  if (b) b.tx = b.tx.filter((x) => x.id !== u.tx.id);
+  const b = st.months[u.txMk];
+  const tx = b && b.tx.find((x) => x.id === u.txId);
+  if (tx)
+    for (const k of ['p', 'c', 'pm', 'carry']) {
+      if (u.before[k] === undefined) delete tx[k];
+      else tx[k] = u.before[k];
+    }
   if (u.rest) {
     u.rest.line.amount = u.rest.amount;
     restoreRest(u.rest.line);
     store.save(['core']);
   }
-  if (u.mark) (st.months[u.mk] ||= { updatedAt: 0, tx: [] }).tx.push(u.mark);
-  (st.months[u.txMk] ||= { updatedAt: 0, tx: [] }).tx.push(u.tx);
-  store.save(['m-' + u.mk, 'm-' + u.txMk]);
+  if (u.mark) (st.months[u.markMk] ||= { updatedAt: 0, tx: [] }).tx.push(u.mark);
+  store.save(['m-' + u.markMk, 'm-' + u.txMk]);
 }
 
 /** “Não é”: o par não aparece de novo (e desfazer devolve). */
@@ -914,7 +972,8 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
   const investMonths = new Set();
   for (const it of items) {
     if (it.status !== 'add' || !it.cat) continue;
-    const mk = it.p ? it.billMk : U.mkOf(it.date);
+    // regime de caixa: no mês da data do extrato; ligado a uma conta de outro mês, guarda o mês dela (pm)
+    const mk = U.mkOf(it.date);
     if (it.p) {
       linked++;
       // conciliação: a conta já estava marcada (à mão ou no automático) e o lançamento do extrato fica no lugar
@@ -932,6 +991,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     }
     const t = { id: U.uid() + count, d: it.date, v: it.refund ? -it.amount : it.amount, k: it.kind, c: it.cat, n: it.desc, im: 1, fp: it.fp, t: Date.now() + count };
     if (it.p) t.p = it.p;
+    if (it.p && it.billMk && it.billMk !== mk) t.pm = it.billMk;
     (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(t);
     added.push({ mk, id: t.id });
     // “Não é” na conciliação: o cartão do mês não sugere de novo este par
@@ -942,7 +1002,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
       if (line) {
         if (planBefore === null) planBefore = JSON.stringify(st.core.plan);
         if (it.oldCarry) t.carry = it.oldCarry;
-        setRest(line, mk, t, !!it.carry);
+        setRest(line, it.billMk || mk, t, !!it.carry);
       }
     }
     delete it.oldCarry;
@@ -972,7 +1032,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
       G.giveBadge(st.core, 'pague', events);
     }
     checkReserve(events);
-    for (const k of keys) if (k.startsWith('m-')) checkAllBills(k.slice(2), events);
+    for (const m of new Set([...keys].filter((k) => k.startsWith('m-')).map((k) => k.slice(2)).concat(items.filter((it) => it.status === 'add' && it.p && it.billMk).map((it) => it.billMk)))) checkAllBills(m, events);
   }
   store.save([...keys]);
   return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore } };

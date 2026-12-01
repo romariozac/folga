@@ -298,10 +298,10 @@ export function openTxEdit(mk, id) {
           e.preventDefault();
           const v = U.parseMoney(form.elements.v.value);
           if (v <= 0) return form.elements.v.focus();
-          A.updateTx(mk, id, { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.d, c: cat });
+          const nm = A.updateTx(mk, id, { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.d, c: cat });
           // pagamento com resto no mês seguinte: o resto acompanha o valor novo (some se pagou tudo)
-          const nt = A.findTx(mk, id);
-          if (nt && nt.carry && line) A.setRest(line, mk, nt, true);
+          const nt = A.findTx(nm, id);
+          if (nt && nt.carry && line) A.setRest(line, nt.pm || nm, nt, true);
           close();
           rerender();
           toast('Lançamento atualizado.');
@@ -328,11 +328,30 @@ export function payBillQuick(lineId, mk) {
   });
 }
 
+/** “Confirmar”: o lançamento parecido é o pagamento da conta (fica ligado a ela). */
+export function confirmGuessQuick(lineId, mk) {
+  const line = A.lineById(lineId);
+  const u = line && A.confirmGuess(lineId, mk);
+  if (!u) return;
+  vibrate(14);
+  rerender();
+  toast(`${esc(line.name)}: ${line.kind === 'receita' ? 'recebimento' : 'pagamento'} confirmado.`, {
+    action: {
+      label: 'Desfazer',
+      fn: () => {
+        A.undoConfirmGuess(u);
+        rerender();
+      },
+    },
+  });
+}
+
 export function unpayBill(lineId, mk) {
   const c = M.monthCalc(S(), mk);
   const b = c.bills.find((x) => x.line.id === lineId);
   if (!b || !b.tx) return;
-  const removed = A.removeTx(mk, b.tx.id);
+  const tm = b.txMk || mk; // mês em que o pagamento está (regime de caixa)
+  const removed = A.removeTx(tm, b.tx.id);
   const rest = A.dropRest(removed);
   if (b.line.auto) A.skipAuto(b.line.id, mk);
   rerender();
@@ -341,9 +360,9 @@ export function unpayBill(lineId, mk) {
       label: 'Desfazer',
       fn: () => {
         A.restoreRest(rest);
-        (S().months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(removed);
+        (S().months[tm] ||= { updatedAt: 0, tx: [] }).tx.push(removed);
         delete S().core.autoSkip[`${b.line.id}@${mk}`];
-        store.save(['core', 'm-' + mk]);
+        store.save(['core', 'm-' + tm]);
         rerender();
       },
     },
@@ -366,6 +385,9 @@ export function openBill(lineId, mk) {
       ? 'Marque se o resto ainda vai entrar. Se veio menor mesmo, deixe desmarcado.'
       : `Marque se ficou faltando pagar (por exemplo, só parte da fatura). Se a conta veio menor, deixe desmarcado.${M.isCardBill(line) ? ' No banco, o que fica da fatura entra no rotativo, com juros: a próxima vem maior.' : ''}`;
   const v0 = tx ? tx.v : line.amount;
+  // um lançamento parece ser o pagamento (sem confirmar): a folha pergunta “É este?” antes de qualquer outra coisa
+  const guess = !tx && b && b.guess && b.guess.length ? b.guess : !tx ? M.guessFor(S(), lineId, mk) : [];
+  if (guess.length) return openGuess(line, mk, guess);
   // conta de um mês anterior que ficou em aberto: dá para marcar agora ou dizer que não vai pagar (ou receber)
   const late = !tx && mk < curMk();
   const lateTxt =
@@ -402,8 +424,8 @@ export function openBill(lineId, mk) {
           const wantRest = form.elements.rest.checked && A.canRest(line, v);
           const restMsg = (l2) => (l2 ? `<br><small>O resto (${money(l2.amount)}) foi para ${mes}.</small>` : '');
           if (tx) {
-            A.updateTx(mk, tx.id, { v, d });
-            const t = A.findTx(mk, tx.id);
+            const nm = A.updateTx(b.txMk || mk, tx.id, { v, d });
+            const t = A.findTx(nm, tx.id);
             const l2 = t && (wantRest || t.carry) ? A.setRest(line, mk, t, wantRest) : null;
             close();
             rerender();
@@ -447,6 +469,48 @@ export function openBill(lineId, mk) {
             unpayBill(lineId, mk);
           }
           if (e.target.closest('[data-edit-line]')) {
+            close();
+            setTimeout(() => openLineEditor(line), 120);
+          }
+        });
+      },
+    }
+  );
+}
+
+/** Conta que parece paga por um lançamento: “É este” liga; “Não é” deixa a conta em aberto (e o lançamento como está). */
+function openGuess(line, mk, guess) {
+  const paid = line.kind === 'receita' ? 'recebida' : 'paga';
+  const rows = guess
+    .map((t) => `<div class="cc-row"><span class="cc-tag">${t.im ? 'Extrato' : 'Lançado'}</span><span class="cc-txt"><b>${esc(t.n || M.catById(S(), t.c).name)}</b><small>${esc(M.catPath(S(), t.c))} · ${U.dayLabel(t.d)}</small></span><span class="cc-amt">${money(t.v)}</span></div>`)
+    .join('');
+  openSheet(
+    `${sheetHead(esc(line.name), `${M.recText(line)} · ${U.monthLabel(mk)}`)}
+    <p class="card-sub">Esta conta (previsto ${money(line.amount)}) parece ter sido ${paid} por ${guess.length === 1 ? 'este lançamento' : 'estes lançamentos'}, que não ${guess.length === 1 ? 'está ligado' : 'estão ligados'} a ela:</p>
+    <div class="dbl">${rows}</div>
+    <p class="help">É o mesmo? Ele passa a ser o ${line.kind === 'receita' ? 'recebimento' : 'pagamento'} da conta, sem contar duas vezes. Não é? A conta volta a ficar em aberto${mk < curMk() ? ' (vencida)' : ''} e o lançamento continua como está.</p>
+    <div class="row-btns"><button type="button" class="btn ghost" data-no>Não é</button><button type="button" class="btn primary" data-yes>${IC.check}É este</button></div>
+    <button type="button" class="link center" data-edit-line>Editar este item no plano</button>`,
+    {
+      onMount: (el, close) => {
+        el.addEventListener('click', (e) => {
+          if (e.target.closest('[data-yes]')) {
+            close();
+            confirmGuessQuick(line.id, mk);
+          } else if (e.target.closest('[data-no]')) {
+            const keys = A.rejectGuess(line.id, mk);
+            close();
+            rerender();
+            toast(`${esc(line.name)} continua em aberto.`, {
+              action: {
+                label: 'Desfazer',
+                fn: () => {
+                  A.undoRejectGuess(keys);
+                  rerender();
+                },
+              },
+            });
+          } else if (e.target.closest('[data-edit-line]')) {
             close();
             setTimeout(() => openLineEditor(line), 120);
           }
@@ -565,7 +629,7 @@ export function openCheckin() {
         let body = '';
         if (step === 0) {
           const dayNow = new Date().getDate();
-          const pend = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk })), ...c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3))];
+          const pend = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3))];
           body = pend.length
             ? `<p class="card-sub">Contas do plano que já venceram ou vencem nos próximos dias. Um toque marca.</p>${billsByFlowHTML(pend, mk, 'data-ck')}`
             : `<div class="empty ok"><p>${IC.check} Nenhuma conta pendente até aqui.</p></div>`;
@@ -616,6 +680,7 @@ export function openCheckin() {
             vibrate(12);
             A.celebrateEvents(res.events);
           } else if (act === 'bill-undo') unpayBill(ck.dataset.line, ck.dataset.mk);
+          else if (act === 'bill-confirm') confirmGuessQuick(ck.dataset.line, ck.dataset.mk);
           else if (act === 'bill-open') {
             openBill(ck.dataset.line, ck.dataset.mk);
             return;

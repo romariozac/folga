@@ -160,6 +160,9 @@ document.addEventListener('click', (e) => {
     case 'bill-undo':
       SH.unpayBill(d.line, d.mk);
       break;
+    case 'bill-confirm':
+      SH.confirmGuessQuick(d.line, d.mk);
+      break;
     case 'bill-open':
       SH.openBill(d.line, d.mk);
       break;
@@ -269,7 +272,7 @@ document.addEventListener('click', (e) => {
       break;
     case 'dbl-join': {
       // conciliar depois: o lançamento do extrato vira o pagamento da conta; a marcação que havia sai
-      const u = A.settleDouble({ mk: d.mk, lineId: d.line, markId: d.mark || null, txMk: d.txmk, txId: d.tx });
+      const u = A.settleDouble({ mk: d.mk, lineId: d.line, markId: d.mark || null, markMk: d.markmk || null, txMk: d.txmk, txId: d.tx });
       if (!u) break;
       render();
       const line = A.lineById(d.line);
@@ -320,6 +323,12 @@ document.addEventListener(
   },
   true
 );
+
+/** Regime de caixa: pagamentos de versões antigas que ficavam no mês da conta vão para o mês da data deles. */
+function cashMove() {
+  const moved = M.cashMigrate(ctx.S);
+  if (moved.length) store.save(moved.map((m) => 'm-' + m));
+}
 
 function routeHash() {
   const h = decodeURIComponent((location.hash || '').slice(1));
@@ -376,6 +385,7 @@ async function boot() {
   if (inArtifact) {
     first = store.initRemote({
       onRemote: () => {
+        cashMove();
         render();
       },
       onStatus: () => {},
@@ -388,6 +398,7 @@ async function boot() {
 
   const startHash = (location.hash || '').slice(1);
   if (store.migrated) store.save(['core']);
+  cashMove();
   A.syncLinkedTxCats();
   const autoDone = A.autoPayDue();
   const events = A.closePastMonths();

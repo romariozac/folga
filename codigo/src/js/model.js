@@ -1,5 +1,5 @@
 // Modelo de dados e cálculos do plano (projeção) e do mês (previsto x realizado).
-import { addMonths, monthDiff, isoDate, sum, monthShortYear, listPT, MES_CURTO, pad, daysBetween, daysInMonth } from './util.js';
+import { addMonths, monthDiff, isoDate, sum, monthShortYear, listPT, MES_CURTO } from './util.js';
 import { MERCHANTS } from './merchants.js';
 
 export const KIND_LABEL = { despesa: 'Gasto', receita: 'Receita', invest: 'Investimento' };
@@ -441,6 +441,65 @@ export function amountIn(l, mk, out) {
 const BILL_STOP = new Set(['resto', 'pagamento', 'pagto', 'compra', 'conta', 'contas', 'parcela', 'parcelas', 'boleto', 'debito', 'credito', 'transferencia', 'enviado', 'enviada', 'recebido', 'recebida', 'mensal', 'estimativa']);
 const billToks = (s) => norm(s || '').split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !STOP.has(w) && !BILL_STOP.has(w));
 
+/**
+ * Regime de caixa: todo lançamento fica no mês da data dele (quando o dinheiro entrou ou saiu). O que paga a conta de
+ * outro mês (a prestação de novembro paga em 5 de dezembro, o aluguel de dezembro pago em 30 de novembro) leva pm = o mês
+ * da conta. Índice `${item}@${mês da conta}` → [{ t, mk (mês do lançamento) }].
+ */
+export function payIndex(S) {
+  const idx = new Map();
+  for (const mk in S.months)
+    for (const t of S.months[mk].tx) {
+      if (!t.p) continue;
+      const k = `${t.p}@${t.pm || mk}`;
+      (idx.get(k) || idx.set(k, []).get(k)).push({ t, mk });
+    }
+  return idx;
+}
+
+/** O pagamento da conta (item lineId) do mês mk, onde quer que ele esteja: { t, mk } ou null. */
+export function billPay(S, lineId, mk, idx = payIndex(S)) {
+  const a = idx.get(`${lineId}@${mk}`);
+  return a ? a[0] : null;
+}
+
+/**
+ * Lançamentos sem ligação com o plano que parecem pagar uma conta em aberto do mês (lançados pelo “+” em vez do
+ * “Paguei”, ou do extrato sem conciliar): do mesmo tipo, com valor parecido (até 40% de diferença, ou R$ 1) e na mesma
+ * categoria da conta (sem dia a dia nela) ou com o mesmo nome. Só a data perto do vencimento não basta: um gasto
+ * pequeno da mesma categoria não paga a conta. Não é certeza: o app mostra a conta como “parece paga” e pede para
+ * confirmar; “Não é” (settings.presumeSkip) tira o par. Devolve { byLine: id → [lançamentos], asBill: Set }.
+ */
+function presume(S, mk, lines, txs, amt, isPaid) {
+  const skip = new Set(S.core.settings.presumeSkip || []);
+  const verbaCats = new Set(lines.filter((l) => l.type === 'verba').map((l) => l.cat));
+  const open = lines.filter((l) => l.type !== 'verba' && !isPaid(l));
+  const byLine = new Map();
+  const asBill = new Set();
+  if (!open.length) return { byLine, asBill };
+  for (const t of txs) {
+    if (t.p || !(t.v > 0) || verbaCats.has(t.c)) continue;
+    const tk = billToks(t.n);
+    const near = (l) => Math.abs(amt(l) - t.v) <= Math.max(100, amt(l) * 0.4);
+    const named = (l) => tk.length > 0 && billToks(l.name).some((w) => tk.includes(w));
+    const cands = open.filter((l) => l.kind === t.k && !skip.has(`${l.id}@${mk}|${t.id}`) && near(l) && (l.cat === t.c || named(l)));
+    if (!cands.length) continue;
+    cands.sort((a, b) => (a.cat === t.c ? 0 : 1) - (b.cat === t.c ? 0 : 1) || Math.abs(amt(a) - t.v) - Math.abs(amt(b) - t.v));
+    const id = cands[0].id;
+    (byLine.get(id) || byLine.set(id, []).get(id)).push(t);
+    asBill.add(t);
+  }
+  return { byLine, asBill };
+}
+
+/** Os lançamentos que parecem pagar a conta lineId do mês mk (ainda sem confirmar). */
+export function guessFor(S, lineId, mk) {
+  const lines = S.core.plan.filter((l) => occurs(l, mk));
+  const out = restsOut(S);
+  const idx = payIndex(S);
+  return presume(S, mk, lines, txOf(S, mk), (l) => amountIn(l, mk, out), (l) => idx.has(`${l.id}@${mk}`)).byLine.get(lineId) || [];
+}
+
 /** Previsto x realizado de um mês (por grupo em byCat; por item em bySub). */
 export function monthCalc(S, mk) {
   const lines = S.core.plan.filter((l) => occurs(l, mk));
@@ -453,33 +512,19 @@ export function monthCalc(S, mk) {
   const byCat = {};
   const bySub = {};
   // por grupo: open = o que ainda falta pagar ou receber das contas (pelo previsto); verba = o previsto do dia a dia;
-  // paid = o que já foi pago ou recebido nas contas; free = o resto do realizado (dia a dia e o que não estava no plano)
+  // paid = o que foi pago ou recebido neste mês por conta do plano (de qualquer mês); free = o resto do realizado
+  // (dia a dia e o que não estava no plano)
   const slot = (map, id, kind) => (map[id] ||= { id, kind, prev: 0, real: 0, n: 0, open: 0, verba: 0, paid: 0, free: 0 });
   const out = restsOut(S);
   const amt = new Map(lines.map((l) => [l.id, amountIn(l, mk, out)]));
-  const paidIds = new Set(txs.filter((t) => t.p).map((t) => t.p));
-  // Lançamento sem ligação com o plano que parece ser o pagamento de uma conta em aberto (lançado pelo “+” em vez do
-  // “Paguei”, ou do extrato sem conciliar): a mesma categoria da conta (sem dia a dia nela), com valor parecido (até
-  // 40% de diferença) ou perto do vencimento (até 7 dias); ou, noutra categoria, o mesmo nome e valor parecido. Conta
-  // como pagamento dela, sem contar duas vezes; como não foi confirmado, a conta ainda conta pelo previsto, se for
-  // maior (pode ter sido só uma parte).
-  const verbaCats = new Set(lines.filter((l) => l.type === 'verba').map((l) => l.cat));
-  const open = lines.filter((l) => l.type !== 'verba' && !paidIds.has(l.id));
-  const presumed = new Map();
-  const asBill = new Set();
-  for (const t of txs) {
-    if (t.p || !(t.v > 0) || verbaCats.has(t.c)) continue;
-    const tk = billToks(t.n);
-    const near = (l) => Math.abs(amt.get(l.id) - t.v) <= Math.max(100, amt.get(l.id) * 0.4);
-    const onDue = (l) => !!(l.day && t.d) && Math.abs(daysBetween(t.d, `${mk}-${pad(Math.min(l.day, daysInMonth(mk)))}`)) <= 7;
-    const named = (l) => tk.length > 0 && billToks(l.name).some((w) => tk.includes(w));
-    const cands = open.filter((l) => l.kind === t.k && (l.cat === t.c ? near(l) || onDue(l) : near(l) && named(l)));
-    if (!cands.length) continue;
-    cands.sort((a, b) => (a.cat === t.c ? 0 : 1) - (b.cat === t.c ? 0 : 1) || Math.abs(amt.get(a.id) - t.v) - Math.abs(amt.get(b.id) - t.v));
-    const id = cands[0].id;
-    presumed.set(id, (presumed.get(id) || 0) + t.v);
-    asBill.add(t);
-  }
+  // conta paga: por um lançamento deste mês ou de outro (regime de caixa: o dinheiro saiu quando saiu)
+  const idx = payIndex(S);
+  const payOf = (l) => (idx.get(`${l.id}@${mk}`) || [])[0] || null;
+  const paidIds = new Set(lines.filter((l) => payOf(l)).map((l) => l.id));
+  // o que parece pagar uma conta em aberto conta como pagamento dela (sem contar duas vezes) até a pessoa dizer que
+  // não é; como não foi confirmado, a conta ainda conta pelo previsto, se for maior (pode ter sido só uma parte)
+  const { byLine: guesses, asBill } = presume(S, mk, lines, txs, (l) => amt.get(l.id), (l) => paidIds.has(l.id));
+  const presumed = new Map([...guesses].map(([id, ts]) => [id, sum(ts, (t) => t.v)]));
   for (const l of lines) {
     const v = amt.get(l.id);
     prev[l.kind] += v;
@@ -498,6 +543,7 @@ export function monthCalc(S, mk) {
     const b = slot(byCat, gid(t.c), t.k);
     b.real += t.v;
     b.n++;
+    // ligado a uma conta (deste mês ou de outro): é o que saiu ou entrou de fato neste mês
     if (t.p) b.paid += t.v;
     else if (!asBill.has(t)) b.free += t.v;
     const s = slot(bySub, t.c, t.k);
@@ -506,22 +552,27 @@ export function monthCalc(S, mk) {
   }
   const bills = lines
     .filter((l) => l.type !== 'verba')
-    .map((l) => ({ line: l, tx: txs.find((t) => t.p === l.id) || null }))
+    .map((l) => {
+      const pay = payOf(l);
+      return { line: l, tx: pay ? pay.t : null, txMk: pay ? pay.mk : null, guess: pay ? null : guesses.get(l.id) || null };
+    })
     .sort((a, b) => !!a.tx - !!b.tx || (a.line.day || 99) - (b.line.day || 99) || a.line.name.localeCompare(b.line.name));
 
   // Projeção do fim do mês, grupo a grupo: o que já aconteceu mais o que ainda falta acontecer pelo plano. Contas
   // pagas contam pelo valor pago; as em aberto, pelo previsto; o dia a dia, pelo previsto ou pelo gasto, o que for
   // maior. O gasto a mais no dia a dia (ou fora do plano) não “some” dentro de uma conta que ainda vai ser paga: pagar
-  // ou receber exatamente o previsto não muda a projeção.
+  // ou receber exatamente o previsto não muda a projeção. Conta deste mês paga noutro mês não entra aqui: o dinheiro
+  // saiu (ou entrou) naquele mês.
   const exp = { receita: 0, despesa: 0, invest: 0 };
   for (const b of Object.values(byCat)) {
     b.exp = b.paid + b.open + (b.verba > 0 ? Math.max(b.verba, b.free) : b.free);
     exp[b.kind] += b.exp;
   }
   // mês atual: as contas dos meses anteriores que ficaram sem pagar (ou sem receber) continuam valendo. Elas não
-  // somem quando o mês vira: entram no que ainda vai sair (ou entrar) neste mês, até serem marcadas ou dispensadas
-  const late = mk === isoDate().slice(0, 7) ? lateBills(S, mk) : [];
-  for (const x of late) exp[x.line.kind] += x.v;
+  // somem quando o mês vira: entram no que ainda vai sair (ou entrar) neste mês, até serem pagas (o pagamento entra
+  // neste mês) ou dispensadas. As que parecem pagas por um lançamento daquele mês só pedem confirmação.
+  const late = mk === isoDate().slice(0, 7) ? lateBills(S, mk, idx) : [];
+  for (const x of late) if (!x.guess) exp[x.line.kind] += x.v;
 
   return {
     mk,
@@ -541,31 +592,50 @@ export function monthCalc(S, mk) {
   };
 }
 
-/** Quantos meses para trás uma conta sem pagar continua aparecendo como vencida. */
-export const LATE_MONTHS = 3;
-
 /**
- * Contas e receitas do plano de meses anteriores (até LATE_MONTHS, desde que o app começou a ser usado) que não foram
- * marcadas, nem pagas por um lançamento parecido, nem dispensadas (“Não vou pagar”, em core.lateSkip). Guardar
- * (investimento) e verbas ficam de fora: não pagar não vira dívida. Devolve [{ line, mk, v }].
+ * Contas e receitas do plano de meses anteriores (desde que o app começou a ser usado, sem limite de tempo: dívida não
+ * prescreve sozinha) sem pagamento ligado a elas, nem dispensadas (“Não vou pagar”, em core.lateSkip). Guardar
+ * (investimento) e verbas ficam de fora: não pagar não vira dívida. guess: lançamentos daquele mês que parecem ser o
+ * pagamento (falta confirmar). Devolve [{ line, mk, v, guess }].
  */
-export function lateBills(S, cm = isoDate().slice(0, 7)) {
-  const since = (S.core.settings.createdAt || '').slice(0, 7);
+export function lateBills(S, cm = isoDate().slice(0, 7), idx = payIndex(S)) {
+  const first = Object.keys(S.months).sort()[0];
+  const since = (S.core.settings.createdAt || '').slice(0, 7) || first || cm;
   const skip = S.core.lateSkip || {};
   const out = restsOut(S);
   const res = [];
-  for (let i = LATE_MONTHS; i >= 1; i--) {
-    const m = addMonths(cm, -i);
-    if (since && m < since) continue;
-    const c = monthCalc(S, m);
-    for (const l of c.lines) {
-      if (l.type === 'verba' || l.kind === 'invest' || skip[`${l.id}@${m}`]) continue;
-      if (c.txs.some((t) => t.p === l.id) || (c.presumed.get(l.id) || 0) > 0) continue;
-      const v = amountIn(l, m, out);
-      if (v > 0) res.push({ line: l, mk: m, v });
-    }
+  for (let m = since, n = 0; m < cm && n < 240; m = addMonths(m, 1), n++) {
+    const lines = S.core.plan.filter((l) => occurs(l, m));
+    const due = lines.filter((l) => l.type !== 'verba' && l.kind !== 'invest' && !skip[`${l.id}@${m}`] && !idx.has(`${l.id}@${m}`) && amountIn(l, m, out) > 0);
+    if (!due.length) continue;
+    const { byLine } = presume(S, m, lines, txOf(S, m), (l) => amountIn(l, m, out), (l) => idx.has(`${l.id}@${m}`));
+    for (const l of due) res.push({ line: l, mk: m, v: amountIn(l, m, out), guess: byLine.get(l.id) || null });
   }
   return res;
+}
+
+/**
+ * Passa para o regime de caixa os lançamentos de versões antigas que ficavam no mês da conta e não no da data (o
+ * pagamento adiantado ou atrasado ligado a uma conta): vão para o mês da data, com pm = o mês da conta. Devolve os
+ * meses que mudaram (para salvar).
+ */
+export function cashMigrate(S) {
+  const changed = new Set();
+  for (const mk of Object.keys(S.months)) {
+    const b = S.months[mk];
+    const move = b.tx.filter((t) => t.d && t.d.slice(0, 7) !== mk);
+    if (!move.length) continue;
+    b.tx = b.tx.filter((t) => !move.includes(t));
+    changed.add(mk);
+    for (const t of move) {
+      const dm = t.d.slice(0, 7);
+      if (t.p && !t.pm) t.pm = mk;
+      if (t.pm === dm) delete t.pm;
+      (S.months[dm] ||= { updatedAt: 0, tx: [] }).tx.push(t);
+      changed.add(dm);
+    }
+  }
+  return [...changed];
 }
 
 /** Resultado realizado de um mês: entradas − despesas − o que foi guardado. */
