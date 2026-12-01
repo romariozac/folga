@@ -160,6 +160,9 @@ document.addEventListener('click', (e) => {
     case 'bill-undo':
       SH.unpayBill(d.line, d.mk);
       break;
+    case 'bank-check':
+      SH.openBankCheck(d.mk);
+      break;
     case 'bill-confirm':
       SH.confirmGuessQuick(d.line, d.mk);
       break;

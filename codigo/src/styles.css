@@ -4783,3 +4783,34 @@ details.tech code {
   color: var(--ink-2);
   font-weight: 600;
 }
+/* lançar: compra no cartão */
+.cc-chip {
+  border: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink-2);
+}
+.cc-chip.on {
+  background: var(--lime);
+  color: var(--on-lime);
+}
+.cc-chip[hidden] {
+  display: none;
+}
+/* saldo do app e do banco */
+.bank-table {
+  margin-top: 4px;
+}
+.bank-from {
+  font-size: 14px;
+}
+.bank-sub {
+  margin: 16px 0 4px;
+}
+.bank-why {
+  margin: 14px 0;
+}
+.bank-diff {
+  margin-top: 12px;
+}
