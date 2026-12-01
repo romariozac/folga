@@ -154,6 +154,7 @@ export function defaultCore() {
     goals: [],
     rules: {}, // aprendizado da importação: { 'despesa:maria silva': 'diarista' }
     autoSkip: {}, // contas automáticas desmarcadas: { 'linhaId@YYYY-MM': 1 }
+    lateSkip: {}, // contas vencidas de meses anteriores que a pessoa disse que não vai pagar ou receber: { 'linhaId@YYYY-MM': 1 }
     closes: {}, // fechamento do mês: como foi coberto o que faltou (ver CLOSE_HOW)
     game: {
       xp: 0,
@@ -517,6 +518,10 @@ export function monthCalc(S, mk) {
     b.exp = b.paid + b.open + (b.verba > 0 ? Math.max(b.verba, b.free) : b.free);
     exp[b.kind] += b.exp;
   }
+  // mês atual: as contas dos meses anteriores que ficaram sem pagar (ou sem receber) continuam valendo. Elas não
+  // somem quando o mês vira: entram no que ainda vai sair (ou entrar) neste mês, até serem marcadas ou dispensadas
+  const late = mk === isoDate().slice(0, 7) ? lateBills(S, mk) : [];
+  for (const x of late) exp[x.line.kind] += x.v;
 
   return {
     mk,
@@ -527,11 +532,40 @@ export function monthCalc(S, mk) {
     byCat,
     bySub,
     bills,
+    late,
+    presumed,
     exp,
     saldoPrev: prev.receita - prev.despesa - prev.invest,
     saldoReal: real.receita - real.despesa - real.invest,
     saldoExp: exp.receita - exp.despesa - exp.invest,
   };
+}
+
+/** Quantos meses para trás uma conta sem pagar continua aparecendo como vencida. */
+export const LATE_MONTHS = 3;
+
+/**
+ * Contas e receitas do plano de meses anteriores (até LATE_MONTHS, desde que o app começou a ser usado) que não foram
+ * marcadas, nem pagas por um lançamento parecido, nem dispensadas (“Não vou pagar”, em core.lateSkip). Guardar
+ * (investimento) e verbas ficam de fora: não pagar não vira dívida. Devolve [{ line, mk, v }].
+ */
+export function lateBills(S, cm = isoDate().slice(0, 7)) {
+  const since = (S.core.settings.createdAt || '').slice(0, 7);
+  const skip = S.core.lateSkip || {};
+  const out = restsOut(S);
+  const res = [];
+  for (let i = LATE_MONTHS; i >= 1; i--) {
+    const m = addMonths(cm, -i);
+    if (since && m < since) continue;
+    const c = monthCalc(S, m);
+    for (const l of c.lines) {
+      if (l.type === 'verba' || l.kind === 'invest' || skip[`${l.id}@${m}`]) continue;
+      if (c.txs.some((t) => t.p === l.id) || (c.presumed.get(l.id) || 0) > 0) continue;
+      const v = amountIn(l, m, out);
+      if (v > 0) res.push({ line: l, mk: m, v });
+    }
+  }
+  return res;
 }
 
 /** Resultado realizado de um mês: entradas − despesas − o que foi guardado. */

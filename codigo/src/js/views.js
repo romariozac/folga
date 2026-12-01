@@ -151,6 +151,11 @@ function checkinCardHTML() {
 }
 
 function dueText(line, mk, kind) {
+  // de um mês que já passou: continua em aberto (venceu e não foi paga, ou não entrou)
+  if (mk < curMk()) {
+    const when = line.day ? `${U.pad(Math.min(line.day, U.daysInMonth(mk)))}/${mk.slice(5)}` : U.monthName(mk);
+    return kind === 'receita' ? `<span class="due late">não entrou em ${when}</span>` : `<span class="due late">venceu em ${when}</span>`;
+  }
   if (!line.day) return kind === 'receita' ? 'a receber' : kind === 'invest' ? 'a guardar' : 'a pagar';
   if (mk !== curMk()) return `dia ${line.day}`;
   const d = Math.min(line.day, U.daysInMonth(mk));
@@ -163,7 +168,9 @@ function dueText(line, mk, kind) {
   return `vence dia ${d}`;
 }
 
-export function billRowHTML({ line, tx }, mk, attr = 'data-act') {
+export function billRowHTML({ line, tx, mk: own }, mk, attr = 'data-act') {
+  // conta de um mês anterior que ficou em aberto (aparece junto com as deste mês)
+  if (own) mk = own;
   const cat = M.catById(S(), line.cat);
   const verb = line.kind === 'receita' ? 'Recebi' : line.kind === 'invest' ? 'Guardei' : 'Paguei';
   const doneVerb = line.kind === 'receita' ? 'Recebido' : line.kind === 'invest' ? 'Guardado' : 'Pago';
@@ -187,8 +194,9 @@ const FLOWS = [
   { k: 'invest', cls: 'inv', label: 'Investimento', bill: 'A guardar' },
 ];
 
-/** Dia em que a conta vence neste mês já passou (só no mês atual, como em “venceu dia 9”). */
+/** A conta já venceu: é de um mês anterior ou o dia dela neste mês já passou (como em “venceu dia 9”). */
 function isLate(line, mk) {
+  if (mk < curMk()) return true;
   return mk === curMk() && !!line.day && Math.min(line.day, U.daysInMonth(mk)) < new Date().getDate();
 }
 
@@ -197,7 +205,7 @@ function billsFlowTitle(f, items, mk, open) {
   const pend = items.filter((b) => !b.tx);
   const n = pend.length;
   const left = U.sum(pend, (b) => b.line.amount);
-  const late = f.k === 'despesa' ? pend.filter((b) => isLate(b.line, mk)).length : 0;
+  const late = f.k === 'despesa' ? pend.filter((b) => isLate(b.line, b.mk || mk)).length : 0;
   const allDone = { receita: 'tudo recebido', despesa: 'tudo pago', invest: 'tudo guardado' }[f.k];
   const amt = n ? `${f.k === 'receita' ? '+' : ''}${m0(left)}` : '';
   const lateTxt = late ? `${late} ${late === 1 ? 'vencida' : 'vencidas'}` : '';
@@ -227,9 +235,12 @@ export function billsByFlowHTML(list, mk, attr = 'data-act', fold = false) {
 
 function billsHTML(c) {
   const done = c.bills.filter((b) => b.tx).length;
+  // as que ficaram em aberto nos meses anteriores vêm primeiro, junto com as deste mês
+  const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk })), ...c.bills];
   return `<section class="card ${reveal()}">
     <div class="card-head"><h2>Contas do mês</h2><span class="pill">${done} de ${c.bills.length}</span></div>
-    ${billsByFlowHTML(c.bills, c.mk, 'data-act', true)}
+    ${c.late.length ? `<p class="card-sub">${U.plural(c.late.length, 'conta', 'contas')} de ${U.listPT([...new Set(c.late.map((x) => U.monthName(x.mk)))])} ainda em aberto: ${c.late.length === 1 ? 'entra' : 'entram'} na sobra prevista até você marcar ou dizer que não vai pagar.</p>` : ''}
+    ${billsByFlowHTML(list, c.mk, 'data-act', true)}
   </section>`;
 }
 
@@ -238,7 +249,9 @@ export function txRowHTML(t) {
   const refund = t.k === 'despesa' && t.v < 0;
   const resg = t.k === 'invest' && t.v < 0; // tirou da reserva (ou de um investimento)
   const sign = t.k === 'receita' || refund ? '+' : t.k === 'despesa' || resg ? '−' : '';
-  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
+  // conta do plano marcada no “Paguei”/“Recebi”/“Guardei” (não veio do extrato nem foi marcada sozinha)
+  const marked = t.p && !t.im && !t.auto && !t.ap ? { receita: 'recebido', invest: 'guardado' }[t.k] || 'pago' : '';
+  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
   return `<li><button class="tx" data-act="tx-open" data-id="${t.id}" data-mk="${t.mk}">
     <span class="emo">${cat.emoji}</span>
     <span class="tx-txt"><b>${esc(t.n || cat.name)}</b><small>${t.n ? esc(cat.name) + ' · ' : ''}${U.dayLabel(t.d)}${tags ? ' · ' + tags : ''}</small></span>
@@ -352,7 +365,7 @@ export function homeHTML() {
   else if (gap !== null && gap >= 2) h += comebackHTML(gap);
   else if (importDue()) h += importCardHTML();
   else if (!sk.checkinThisWeek && checkinWindow() && g.lastActive) h += checkinCardHTML();
-  if (c.bills.length) h += billsHTML(c);
+  if (c.bills.length || c.late.length) h += billsHTML(c);
   return h;
 }
 

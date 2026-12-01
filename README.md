@@ -154,6 +154,8 @@ Botão **+** → ícone ⬇︎, ou *Ajustes › Importar extrato ou fatura*.
   “Seg, 3 de novembro”), modo escuro, valor em verde como entrada, compra em dólar e prints que se repetem em parte
   (o item que aparece em dois prints entra uma vez só). Dica: print da lista de lançamentos, sem cortar os valores,
   e vários prints de uma vez. Confira datas e valores na revisão.
+- **Extrato do Itaú com boleto agendado:** a seção *Lançamentos futuros* (o que ainda vai ser debitado) fica de fora e
+  o app lê a seção *Lançamentos*, que vem depois. Antes ele pulava o extrato inteiro e dizia que não havia lançamentos.
 - **Compras negadas ficam de fora:** o status ao lado da compra (“Negada”, “Recusada”, “Não autorizada”,
   “Cancelada”), escrito no item ou numa etiqueta colorida, é lido (a etiqueta, texto branco sobre vermelho, é
   redesenhada como texto escuro para o OCR conseguir ler). A compra negada não entra: aparece em “Ignorados” com o
@@ -197,6 +199,24 @@ Nubank são tratados como investimento/resgate e saques vão para *Saque em dinh
 - Em *Ajustes › Categorias e atalhos* você também escolhe os atalhos (★) e vê/apaga as regras aprendidas.
 - Na aba **Mês**, toque no nome de um grupo para ver o detalhe por item. Toque no ícone do grupo (ou num item aberto)
   e os lançamentos mostram só os daquela categoria; tocar de novo, ou em **Ver todos**, volta a mostrar tudo.
+
+## Conta que não foi paga (ou não entrou) no mês
+
+Uma conta do plano só conta como paga quando é marcada (**Paguei**/**Recebi**), quando vem do extrato ligada a ela
+(conciliação) ou quando o débito automático está ligado. Na lista de lançamentos, cada uma diz de onde veio:
+*marcado como pago*, *extrato* ou *automático*.
+
+Quando o mês vira, o que ficou sem pagar ou sem receber **não some e não vira pago**:
+
+- Continua no Início, em *A pagar* (*venceu em 24/11*, conta como vencida) ou em *A receber* (*não entrou em 30/11*),
+  junto com as contas do mês novo, com a frase *N contas de novembro ainda em aberto*. Também aparece no check-in.
+- Entra na sobra prevista do mês novo (o que ainda vai sair ou entrar), até ser marcada ou dispensada. Vale para contas
+  e receitas de até 3 meses atrás (desde que o app começou a ser usado); verbas do dia a dia e o que era para guardar
+  ficam de fora, porque não pagar não vira dívida.
+- **Paguei**/**Recebi** com atraso: o lançamento fica no mês da conta (como no plano), com a data de quando foi marcado.
+  A sobra prevista não muda, porque a conta já estava contada.
+- Tocar na conta abre a folha com **Não vou pagar** (ou **Não vou receber**): ela sai das contas em aberto e da sobra
+  prevista (com **Desfazer**). Pagou só parte? Marque o valor pago e use *Passar o resto para o mês seguinte*.
 
 ## Débito automático
 
