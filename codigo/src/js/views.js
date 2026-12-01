@@ -266,7 +266,7 @@ export function txRowHTML(t) {
   const sign = t.k === 'receita' || refund ? '+' : t.k === 'despesa' || resg ? '−' : '';
   // conta do plano marcada no “Paguei”/“Recebi”/“Guardei” (não veio do extrato nem foi marcada sozinha)
   const marked = t.p && !t.im && !t.auto && !t.ap ? { receita: 'recebido', invest: 'guardado' }[t.k] || 'pago' : '';
-  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', t.pm ? `conta de ${U.monthName(t.pm)}` : '', t.cc ? 'cartão' : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
+  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', t.pm ? `conta de ${U.monthName(t.pm)}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
   return `<li><button class="tx" data-act="tx-open" data-id="${t.id}" data-mk="${t.mk}">
     <span class="emo">${cat.emoji}</span>
     <span class="tx-txt"><b>${esc(t.n || cat.name)}</b><small>${t.n ? esc(cat.name) + ' · ' : ''}${U.dayLabel(t.d)}${tags ? ' · ' + tags : ''}</small></span>
@@ -592,7 +592,7 @@ export function monthHTML() {
           <tr class="month-res"><th>${opHTML('')}Saldo do mês</th><td class="${neg(c.saldoPrev)}">${mc(c.saldoPrev)}</td><td class="${future ? '' : neg(c.saldoReal)}">${future ? '—' : mc(c.saldoReal)}</td></tr>
         </tbody>
         <tbody>${GAP_ROW(3)}</tbody>
-        <tfoot><tr><th>${opHTML('=')}${future ? 'Saldo final' : `<button class="pr-go" data-act="bank-check" data-mk="${mk}" aria-label="Saldo final: ver a conta com o saldo do banco">Saldo final${IC.right}</button>`}</th><td class="${neg(carry + c.saldoPrev)}">${mc(carry + c.saldoPrev)}</td><td class="${future ? '' : neg(carry + c.saldoReal)}"><b>${future ? '—' : mc(carry + c.saldoReal)}</b></td></tr></tfoot>
+        <tfoot><tr><th>${opHTML('=')}Saldo final</th><td class="${neg(carry + c.saldoPrev)}">${mc(carry + c.saldoPrev)}</td><td class="${future ? '' : neg(carry + c.saldoReal)}"><b>${future ? '—' : mc(carry + c.saldoReal)}</b></td></tr></tfoot>
       </table>
       ${future ? '' : overNoteHTML(st, c, carry, isCur)}
       ${mk < cm ? closeLineHTML(st, mk) : ''}

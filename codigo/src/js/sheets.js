@@ -34,7 +34,7 @@ export const readMonth = (form, name) => `${form.elements[name + '_y'].value}-${
 
 // =============== LANÇAMENTO RÁPIDO ===============
 export function openQuickAdd(kind = 'despesa') {
-  const q = { kind, cents: 0, cat: null, date: today(), note: '', cc: false };
+  const q = { kind, cents: 0, cat: null, date: today(), note: '' };
   const maxCents = 9999999999;
 
   const dateOptions = () => {
@@ -61,7 +61,6 @@ export function openQuickAdd(kind = 'despesa') {
     <div class="qa-amount zero" aria-live="polite"><span class="cur">R$</span><span class="val">0,00</span></div>
     <div class="qa-meta">
       <label class="date-chip">${IC.month}<select data-f="date" aria-label="Data"></select><input type="date" data-f="date2" hidden></label>
-      <button type="button" class="date-chip cc-chip" data-cc aria-pressed="false" aria-label="Compra no cartão de crédito" title="Compra no cartão de crédito">💳</button>
       <input class="qa-note" data-f="note" placeholder="Descrição (opcional)" maxlength="80" aria-label="Descrição">
     </div>
     <p class="qa-hint"></p>
@@ -111,11 +110,6 @@ export function openQuickAdd(kind = 'despesa') {
           (more ? `<button type="button" class="cat" data-more-open><span class="emo more-emo">${IC.dots}</span><span class="cat-name">Mais</span></button>` : '');
         $('.qa-hint', el).textContent = hint();
         el.querySelector('.qa').dataset.kind = q.kind;
-        // compra no cartão: só para gasto
-        const ccb = $('[data-cc]', el);
-        ccb.hidden = q.kind !== 'despesa';
-        ccb.classList.toggle('on', q.cc);
-        ccb.setAttribute('aria-pressed', String(q.cc));
         drawPick();
       };
       const drawAmount = () => {
@@ -127,13 +121,12 @@ export function openQuickAdd(kind = 'despesa') {
 
       const save = () => {
         if (!q.cents || !q.cat) return;
-        const cc = q.kind === 'despesa' && q.cc;
-        const res = A.addTx({ v: q.cents, k: q.kind, c: q.cat, d: q.date, n: q.note, cc });
+        const res = A.addTx({ v: q.cents, k: q.kind, c: q.cat, d: q.date, n: q.note });
         const cat = M.catById(S(), q.cat);
         close();
         vibrate(14);
         rerender();
-        A.notify(`${cat.emoji} ${esc(q.note || cat.name)} · <b>${money(q.cents)}</b>${cc ? ' · 💳 cartão' : ''}`, res.events, {
+        A.notify(`${cat.emoji} ${esc(q.note || cat.name)} · <b>${money(q.cents)}</b>`, res.events, {
           label: 'Desfazer',
           fn: () => {
             A.undoAdd(res);
@@ -174,14 +167,6 @@ export function openQuickAdd(kind = 'despesa') {
           return;
         }
         if (e.target.closest('[data-more-close]')) return closeMore();
-        const ccb = e.target.closest('[data-cc]');
-        if (ccb) {
-          q.cc = !q.cc;
-          ccb.classList.toggle('on', q.cc);
-          ccb.setAttribute('aria-pressed', String(q.cc));
-          $('.qa-hint', el).textContent = q.cc ? 'Compra no cartão: conta hoje no app; no banco, sai quando a fatura for paga.' : hint();
-          return;
-        }
         const k = e.target.closest('[data-k]');
         if (k) {
           q.kind = k.dataset.k;
@@ -274,7 +259,6 @@ export function openTxEdit(mk, id) {
       <label class="field"><span>Descrição</span><input name="n" value="${esc(t.n || '')}" maxlength="80" placeholder="Opcional"></label>
       <label class="field"><span>Data</span><input type="date" name="d" value="${t.d}" required></label>
       <div class="field"><span>Categoria</span><div class="cat-picker">${catPickerHTML(t.k, t.c)}</div></div>
-      ${t.k === 'despesa' ? `<label class="tog inline"><input type="checkbox" name="cc" ${t.cc ? 'checked' : ''}><span>💳 Compra no cartão de crédito</span></label>` : ''}
       ${t.ap ? '<p class="card-sub">Lançamento aproximado, feito num acerto.</p>' : ''}
       ${line ? `<p class="card-sub">Ligado ao item do plano “${esc(line.name)}”.</p>` : ''}
       <div class="row-btns"><button type="button" class="btn ghost danger-text" data-del>Excluir</button><button class="btn primary" type="submit">Salvar</button></div>
@@ -314,7 +298,7 @@ export function openTxEdit(mk, id) {
           e.preventDefault();
           const v = U.parseMoney(form.elements.v.value);
           if (v <= 0) return form.elements.v.focus();
-          const nm = A.updateTx(mk, id, { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.d, c: cat, cc: form.elements.cc && form.elements.cc.checked ? 1 : 0 });
+          const nm = A.updateTx(mk, id, { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.d, c: cat });
           // pagamento com resto no mês seguinte: o resto acompanha o valor novo (some se pagou tudo)
           const nt = A.findTx(nm, id);
           if (nt && nt.carry && line) A.setRest(line, nt.pm || nm, nt, true);
@@ -967,134 +951,6 @@ export function openCarry(mk) {
       },
     }
   );
-}
-
-// =============== SALDO DO APP E SALDO DO BANCO ===============
-/**
- * Tocar no “Saldo final” da aba Mês: a conta entre o saldo do app e o do banco. As compras no cartão saem do saldo do
- * app no dia da compra; no banco, só quando a fatura é paga. Então: saldo no app + cartão em aberto = saldo no banco.
- */
-export function openBankCheck(mk) {
-  const st = S();
-  const isCur = mk === curMk();
-  // até o fim do mês: o mesmo que o saldo do app conta (no mês atual, tudo o que já foi lançado nele)
-  const ref = `${mk}-${U.pad(U.daysInMonth(mk))}`;
-  const app = M.appBalance(st, mk);
-  const co = M.cardOpen(st, ref);
-  const dm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-  const op = (o) => `<span class="op" aria-hidden="true">${o}</span>`;
-  const mc = (v) => {
-    const s = money(v).replace(/^([−+]?)R\$\s/, '$1');
-    const i = s.lastIndexOf(',');
-    return `${s.slice(0, i)}<small>${s.slice(i)}</small>`;
-  };
-  const row = (o, label, v) => `<tr><th>${op(o)}${label}</th><td${v < 0 ? ' class="neg"' : ''}>${mc(v)}</td></tr>`;
-  const why = '<p class="help bank-why">As compras no cartão saem do saldo do app no dia da compra: é o dinheiro do mês que vai pagá-las. No banco, só saem quando a fatura é paga.</p>';
-  const sub = isCur ? `Hoje, ${dm(today())}` : `No fim de ${U.monthName(mk)}`;
-  let body;
-  // o banco não fica negativo (fora o limite da conta): se a conta dá banco negativo, o cartão em aberto está menor do
-  // que é (ele inclui tudo o que foi comprado no cartão e ainda não foi pago)
-  const short = !!co && !co.before && app + co.open < 0;
-  if (co && !co.before) {
-    body = `${
-      short
-        ? `<div class="warn-box bank-warn"><span class="flag-ic crit">!</span><div>O banco não fica negativo (fora o limite da conta). Então o cartão em aberto parece menor do que é: ele precisa incluir tudo o que você comprou no cartão e ainda não pagou, pelo menos ${money(-app)}. Informe o saldo do banco para corrigir.</div></div>`
-        : ''
-    }<table class="md-table ledger bank-table"><tbody>${row('', 'Saldo no app', app)}${row('+', 'No cartão, ainda não pago', co.open)}</tbody><tfoot>${row('=', 'Deve estar no banco', app + co.open)}</tfoot></table>
-      <p class="card-sub bank-sub">De onde vem o cartão em aberto</p>
-      <table class="md-table ledger bank-table bank-from"><tbody>${row('', `Em aberto em ${dm(co.start.d)} (você informou)`, co.start.v)}${row('+', 'Compras no cartão depois', co.buys)}${row('−', 'Faturas pagas (importação)', co.paid)}</tbody></table>
-      ${why}
-      ${
-        isCur
-          ? `<button type="button" class="btn ghost wide" data-diff ${short ? 'hidden' : ''}>O banco mostra outro valor</button>
-      <div class="form bank-diff" data-diff-box ${short ? '' : 'hidden'}>
-        <label class="field"><span>Quanto o banco mostra hoje?</span><div class="money-in"><span>R$</span><input name="bank" inputmode="decimal" placeholder="0,00"></div><small class="help">Para saldo negativo, comece com o sinal de menos.</small></label>
-        <p class="help" data-diff-txt></p>
-        <div class="row-btns" data-diff-acts hidden><button type="button" class="btn ${short ? 'primary' : 'ghost'}" data-fix="card">Corrigir o cartão</button><button type="button" class="btn ${short ? 'ghost' : 'primary'}" data-fix="app">Corrigir o saldo do app</button></div>
-      </div>`
-          : ''
-      }`;
-  } else if (co && co.before) {
-    body = `<table class="md-table ledger bank-table"><tbody>${row('', 'Saldo no app', app)}</tbody></table>
-      <p class="card-sub">O cartão em aberto é acompanhado a partir de ${dm(co.start.d)}, quando você informou quanto estava em aberto. Veja um mês depois disso.</p>${why}`;
-  } else {
-    body = `<table class="md-table ledger bank-table"><tbody>${row('', 'Saldo no app', app)}</tbody></table>
-      <p class="card-sub">Para mostrar quanto deve estar no banco, o app precisa saber quanto está em aberto no cartão hoje. É uma vez só: daqui para a frente ele acompanha sozinho (compras da fatura importada ou lançadas com 💳 Cartão, menos as faturas pagas que aparecem na importação).</p>
-      ${
-        isCur
-          ? `<form class="form" data-start>
-        <label class="field"><span>No cartão, ainda não pago hoje</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" placeholder="0,00"></div>
-        <small class="help">No app do cartão: a fatura fechada que você ainda não pagou mais a fatura aberta (o que já comprou). Não conte as parcelas futuras: cada uma entra no mês da fatura dela.${app < 0 ? ` Como o saldo no app está em ${money(app)}, o cartão em aberto é de pelo menos ${money(-app)}: o banco não fica negativo.` : ''}</small></label>
-        <button class="btn primary wide" type="submit">Salvar</button>
-      </form>`
-          : '<p class="help">Abra o mês atual para informar.</p>'
-      }${why}`;
-  }
-  openSheet(`${sheetHead('Saldo do app e do banco', sub)}${body}`, {
-    label: 'Saldo do app e do banco',
-    onMount: (el, close) => {
-      const reopen = () => {
-        close();
-        rerender();
-        setTimeout(() => openBankCheck(mk), 280);
-      };
-      const start = $('[data-start]', el);
-      if (start)
-        start.addEventListener('submit', (e) => {
-          e.preventDefault();
-          const v = U.parseMoney(start.elements.v.value);
-          if (v < 0) return start.elements.v.focus();
-          const before = A.setCardStart(v);
-          reopen();
-          toast('Cartão em aberto salvo. Daqui para a frente o app acompanha sozinho.', { action: { label: 'Desfazer', fn: () => { A.restoreCardStart(before); rerender(); } } });
-        });
-      const box = $('[data-diff-box]', el);
-      let bank = null;
-      const draw = () => {
-        const txt = $('[data-diff-txt]', el);
-        const acts = $('[data-diff-acts]', el);
-        if (bank == null) {
-          txt.textContent = '';
-          acts.hidden = true;
-          return;
-        }
-        const diff = bank - (app + co.open);
-        if (!diff) {
-          txt.innerHTML = `${IC.check} Bate com o app.`;
-          acts.hidden = true;
-          return;
-        }
-        const card = bank - app;
-        txt.innerHTML = `O banco tem ${money(Math.abs(diff))} a ${diff > 0 ? 'mais' : 'menos'}. Pode ser o cartão em aberto (passaria a ${money(Math.max(0, card))}) ou o saldo do app (passaria a ${money(bank - co.open)}).`;
-        acts.hidden = false;
-        $('[data-fix="card"]', el).disabled = card < 0;
-      };
-      el.addEventListener('input', (e) => {
-        if (e.target.name !== 'bank') return;
-        bank = e.target.value.trim() ? U.parseMoney(e.target.value) : null;
-        draw();
-      });
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('[data-diff]')) {
-          box.hidden = false;
-          e.target.closest('[data-diff]').hidden = true;
-          $('input[name="bank"]', el).focus();
-          return;
-        }
-        const fix = e.target.closest('[data-fix]');
-        if (!fix || bank == null) return;
-        if (fix.dataset.fix === 'card') {
-          const before = A.setCardStart(bank - app);
-          reopen();
-          toast(`Cartão em aberto corrigido para ${money(bank - app)}.`, { action: { label: 'Desfazer', fn: () => { A.restoreCardStart(before); rerender(); } } });
-        } else {
-          const before = A.setAppBalanceToday(bank - co.open);
-          reopen();
-          toast(`Saldo do app corrigido para ${money(bank - co.open)}. Os meses se ajustam juntos.`, { action: { label: 'Desfazer', fn: () => { A.restoreBalanceStart(before); rerender(); } } });
-        }
-      });
-    },
-  });
 }
 
 // =============== FECHAMENTO DO MÊS ===============

@@ -940,7 +940,7 @@ export function openImport() {
         if (t('[data-commit]')) {
           const learn = [...st.learned].map(([key, cat]) => ({ key, cat }));
           const dropWrong = st.dropWrong ? wrongOf().map(({ it }) => it.wrong) : [];
-          const res = A.commitImport(st.items, { replaceAcertos: st.replace ? st.acertos : null, learn, dropWrong, card: st.type === 'cartao' });
+          const res = A.commitImport(st.items, { replaceAcertos: st.replace ? st.acertos : null, learn, dropWrong });
           close();
           ctx.render();
           const dropTxt = res.dropped ? `${res.dropped === 1 ? 'Apagada 1 compra negada' : `Apagadas ${res.dropped} compras negadas`} que tinham entrado antes.` : '';

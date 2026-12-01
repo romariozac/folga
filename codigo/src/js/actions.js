@@ -69,7 +69,7 @@ export function checkVisao(events) {
   if (M.projection(st, curMk(), 12).every((r) => r.saldo >= 0)) G.giveBadge(st.core, 'visao', events);
 }
 
-export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm = null, cc = false }) {
+export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm = null }) {
   const st = S();
   // regime de caixa: o lançamento fica no mês da data (quando o dinheiro entrou ou saiu); pm = o mês da conta do plano
   // que ele paga, quando é outro (a conta de novembro paga em dezembro)
@@ -86,7 +86,6 @@ export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm =
   if (p) t.p = p;
   if (pm) t.pm = pm;
   if (ap) t.ap = 1;
-  if (cc && k === 'despesa') t.cc = 1; // compra no cartão de crédito
   bucket.tx.push(t);
   const events = [];
   const core = st.core;
@@ -140,7 +139,6 @@ export function updateTx(m, id, patch) {
   const bm = t.p ? t.pm || m : null; // mês da conta que ele paga
   Object.assign(t, patch);
   if (!t.n) delete t.n;
-  if (!t.cc || t.k !== 'despesa') delete t.cc;
   // regime de caixa: mudou a data para outro mês, o lançamento vai junto; continua pagando a conta do mês dela
   const nm = U.mkOf(t.d);
   if (t.p && bm !== nm) t.pm = bm;
@@ -310,34 +308,6 @@ export function setReserve(balance, goalMonths) {
 export function setCarry(mk, value) {
   const st = S();
   st.core.settings.balanceStart = (st.core.settings.balanceStart || 0) + value - M.carryIn(st, mk);
-  store.save(['core']);
-}
-
-/** Cartão: quanto está em aberto (comprado e ainda não pago) hoje. Daqui em diante o app acompanha sozinho. Devolve o anterior. */
-export function setCardStart(v, d = today()) {
-  const s = S().core.settings;
-  const before = s.cardStart || null;
-  s.cardStart = { d, v: Math.max(0, Math.round(v)), at: Date.now() };
-  store.save(['core']);
-  return before;
-}
-
-export function restoreCardStart(before) {
-  S().core.settings.cardStart = before;
-  store.save(['core']);
-}
-
-/** Saldo do app hoje informado (o do banco menos o cartão em aberto): os meses se ajustam juntos. Devolve o anterior. */
-export function setAppBalanceToday(value) {
-  const st = S();
-  const before = st.core.settings.balanceStart || 0;
-  st.core.settings.balanceStart = before + value - M.appBalance(st, curMk());
-  store.save(['core']);
-  return before;
-}
-
-export function restoreBalanceStart(before) {
-  S().core.settings.balanceStart = before;
   store.save(['core']);
 }
 
@@ -963,7 +933,7 @@ export function skipDouble(key, on = true) {
 }
 
 // ---------- importação ----------
-export function commitImport(items, { replaceAcertos = null, learn = [], dropWrong = [], card = false } = {}) {
+export function commitImport(items, { replaceAcertos = null, learn = [], dropWrong = [] } = {}) {
   const st = S();
   const g = st.core.game;
   const events = [];
@@ -1020,8 +990,6 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
       }
     }
     const t = { id: U.uid() + count, d: it.date, v: it.refund ? -it.amount : it.amount, k: it.kind, c: it.cat, n: it.desc, im: 1, fp: it.fp, t: Date.now() + count };
-    // da fatura do cartão: compra no cartão (sai do saldo do app no dia da compra; do banco, quando a fatura é paga)
-    if (card && it.kind === 'despesa') t.cc = 1;
     if (it.p) t.p = it.p;
     if (it.p && it.billMk && it.billMk !== mk) t.pm = it.billMk;
     (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(t);
@@ -1045,30 +1013,6 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     if (it.kind === 'invest' && !it.refund) investMonths.add(mk);
   }
   if (skips.length) st.core.settings.dupSkip = [...(st.core.settings.dupSkip || []), ...skips].slice(-300);
-  // fatura importada: a compra que você já tinha lançado à mão (e que a importação reconheceu) também é do cartão
-  const ccMarked = [];
-  if (card)
-    for (const it of items) {
-      const m = it.match;
-      if (it.status !== 'dup' || !it.link || !m || m.type !== 'tx' || m.tx.k !== 'despesa') continue;
-      const b = st.months[m.mk];
-      const t = b && b.tx.find((x) => x.id === m.tx.id);
-      if (!t || t.cc) continue;
-      t.cc = 1;
-      ccMarked.push({ mk: m.mk, id: t.id });
-      keys.add('m-' + m.mk);
-    }
-  // pagamento da fatura (no extrato, ou o “pagamento recebido” na própria fatura): não conta como gasto, mas abate o
-  // que está em aberto no cartão. O mesmo pagamento nos dois (mesmo valor, até 5 dias) conta uma vez
-  const pays = (st.core.cardPays ||= []);
-  const paysAdded = [];
-  for (const it of items) {
-    if (it.status !== 'ignore' || !/^Pagamento da fatura/.test(it.reason || '')) continue;
-    if (pays.some((p) => p.fp === it.fp || (p.v === it.amount && Math.abs(U.daysBetween(p.d, it.date)) <= 5))) continue;
-    const p = { id: U.uid() + 'p' + paysAdded.length, d: it.date, v: it.amount, fp: it.fp, at: Date.now() };
-    pays.push(p);
-    paysAdded.push(p.id);
-  }
   for (const r of learn) {
     prevRules.push([r.key, st.core.rules[r.key]]);
     st.core.rules[r.key] = r.cat;
@@ -1091,7 +1035,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     for (const m of new Set([...keys].filter((k) => k.startsWith('m-')).map((k) => k.slice(2)).concat(items.filter((it) => it.status === 'add' && it.p && it.billMk).map((it) => it.billMk)))) checkAllBills(m, events);
   }
   store.save([...keys]);
-  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, ccMarked, paysAdded } };
+  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore } };
 }
 
 /** Desfaz uma importação: tira os lançamentos que ela criou, devolve os acertos trocados e as regras e o XP. */
@@ -1114,12 +1058,6 @@ export function undoImport(res) {
     else st.core.rules[k] = v;
   }
   if (u.plan) st.core.plan = JSON.parse(u.plan);
-  for (const { mk, id } of u.ccMarked || []) {
-    const t = st.months[mk] && st.months[mk].tx.find((x) => x.id === id);
-    if (t) delete t.cc;
-    keys.add('m-' + mk);
-  }
-  if (u.paysAdded && u.paysAdded.length) st.core.cardPays = (st.core.cardPays || []).filter((p) => !u.paysAdded.includes(p.id));
   const g = st.core.game;
   g.xp = Math.max(0, g.xp - u.xp);
   g.totalTx = Math.max(0, (g.totalTx || 0) - u.count);
