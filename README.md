@@ -29,7 +29,7 @@ Para quem costuma abandonar app de finanças, cada informação aparece **num lu
 
 | Pergunta | Onde |
 |---|---|
-| Quanto estou recebendo e gastando **este mês**? | **Início**: a *sobra prevista no fim do mês* (já com o que sobrou ou faltou do mês anterior), com a conta embaixo, em centavos, para as duas partes somarem o número grande (ex.: *Outubro +R$ 3,30 · Novembro −R$ 3.516,00*; tocar abre a aba Mês), e quanto já gastou do previsto. A sobra prevista é o que já aconteceu mais o que ainda falta pelo plano, categoria por categoria: contas pagas pelo valor pago, contas em aberto pelo previsto (vencidas também), e o dia a dia pelo previsto ou pelo que já foi gasto, o que for maior. Assim, **pagar ou receber exatamente o previsto não muda o número**; ele só muda quando algo sai diferente do plano (gastou a mais no dia a dia, a conta veio maior ou menor, entrou dinheiro fora do plano). Um gasto a mais não fica escondido atrás de uma conta que ainda vai ser paga. O que foi lançado pelo “+” em vez do “Paguei” (ou veio do extrato sem conciliar) e parece ser o pagamento de uma conta em aberto (mesma categoria, com valor parecido ou perto do vencimento; ou o mesmo nome) conta como pagamento dela, sem contar duas vezes. A aba **Mês** funciona como um extrato, com a conta à vista só com sinais: o saldo anterior (o que sobrou do mês passado; tocar nele mostra aquele mês); num bloco, **+** entradas, **−** despesas, **−** investimento e o saldo do mês; e **=** o saldo final, que passa para o mês seguinte (em “ajustar” dá para acertar com o saldo do banco; quem lança as compras do cartão desconta a fatura ainda não paga, porque essas compras já contam no mês em que foram feitas); os valores da tabela têm centavos (sem o “R$”, para caber no celular), para a conta fechar centavo por centavo; quando o mês deve passar do planejado, um aviso diz quanto, em quais categorias e onde o mês deve fechar (o mesmo número do Início; o previsto continua o do plano); depois, previsto x realizado por categoria: a barra cheia é o que já foi e, no mês atual, o listrado é o que ainda vem pelo plano (contas a pagar e o resto do dia a dia), com “Resta R$ …” e “Falta pagar R$ …” embaixo; quando a categoria vai passar do previsto, o aviso diz quanto, contando o que falta pagar e os lançamentos, separados em entradas, despesas e investimento: cada parte começa fechada, só com quantos são e o total, e abre ao tocar. |
+| Quanto estou recebendo e gastando **este mês**? | **Início**: a *sobra prevista no fim do mês* (já com o que sobrou ou faltou do mês anterior), com a conta embaixo, em centavos, para as duas partes somarem o número grande (ex.: *Outubro +R$ 3,30 · Novembro −R$ 3.516,00*; tocar abre a aba Mês), e quanto já gastou do previsto. A sobra prevista é o que já aconteceu mais o que ainda falta pelo plano, categoria por categoria: contas pagas pelo valor pago, contas em aberto pelo previsto (vencidas também), e o dia a dia pelo previsto ou pelo que já foi gasto, o que for maior. Assim, **pagar ou receber exatamente o previsto não muda o número**; ele só muda quando algo sai diferente do plano (gastou a mais no dia a dia, a conta veio maior ou menor, entrou dinheiro fora do plano). Um gasto a mais não fica escondido atrás de uma conta que ainda vai ser paga. O que foi lançado pelo “+” em vez do “Paguei” (ou veio do extrato sem conciliar) e parece ser o pagamento de uma conta em aberto (do mesmo mês, com valor parecido, até 40% de diferença, e na mesma categoria ou com o mesmo nome; só a data perto do vencimento não basta) não conta duas vezes, mas não é dado como certo: a conta aparece como *parece paga: Energisa, 14 nov · confirme*, com **Confirmar** (liga o lançamento à conta) ou, tocando nela, **Não é** (a conta volta a ficar em aberto). A aba **Mês** funciona como um extrato, com a conta à vista só com sinais: o saldo anterior (o que sobrou do mês passado; tocar nele mostra aquele mês); num bloco, **+** entradas, **−** despesas, **−** investimento e o saldo do mês; e **=** o saldo final, que passa para o mês seguinte (em “ajustar” dá para acertar com o saldo do banco; quem lança as compras do cartão desconta a fatura ainda não paga, porque essas compras já contam no mês em que foram feitas); os valores da tabela têm centavos (sem o “R$”, para caber no celular), para a conta fechar centavo por centavo; quando o mês deve passar do planejado, um aviso diz quanto, em quais categorias e onde o mês deve fechar (o mesmo número do Início; o previsto continua o do plano); depois, previsto x realizado por categoria: a barra cheia é o que já foi e, no mês atual, o listrado é o que ainda vem pelo plano (contas a pagar e o resto do dia a dia), com “Resta R$ …” e “Falta pagar R$ …” embaixo; quando a categoria vai passar do previsto, o aviso diz quanto, contando o que falta pagar e os lançamentos, separados em entradas, despesas e investimento: cada parte começa fechada, só com quantos são e o total, e abre ao tocar. |
 | Quanto vou receber e gastar **nos próximos meses**? | **Plano**: a sobra acumulada em 12 meses em destaque e o gráfico mês a mês com a **curva do acumulado** junto com as barras (toque num mês e os valores aparecem logo abaixo, com o motivo dos meses no vermelho, na mesma conta da aba Mês: saldo anterior, + entra, − despesas, − investimento, = acumulado). O acumulado parte de onde você está, como a aba Mês e o Início: o que sobrou ou faltou até o mês passado e, no mês atual, o que já passou do planejado. Assim o acumulado de um mês é o saldo final dele na aba Mês. Embaixo, os itens do plano seguem o mês tocado no gráfico: só o que acontece nele, com os valores dele (os mesmos do quadro de cima); a escolha *Abril de 2027 | Todos* acima da lista volta à lista inteira, com a média por mês, e “Adicionar” com um mês escolhido já começa nele. Os itens ficam em grupos (renda, contas fixas, dia a dia, anuais e parcelas, guardar), cada um com quanto pesa na renda e uma barra que mostra a divisão; tocar num grupo abre os itens, numa linha cada: primeiro o que vale todo mês (o maior primeiro), depois o que vem pela frente e, no fim e apagado, o que já passou. O dia do vencimento fica embaixo do valor e, embaixo do nome, só o que o grupo não diz (o mês do gasto anual, em que parcela está, quando acaba). Mudou o valor de um item olhando um mês (ex.: aumento do salário em abril)? A tela pergunta se vale **de abril em diante** (até março continua o valor de antes: o item vira dois, um até março e outro a partir de abril) ou **em todos os meses** (para corrigir um valor que estava errado). Depois, o **Conferir o plano**: por área (moradia, transporte, saúde…), o que já está no plano e, tracejado, o que quase toda casa tem e ainda não entrou (condomínio, gás, IPTU, seguro do carro, presentes de fim de ano…). Toque para pôr no plano (o item já vem preenchido, falta só o valor) ou em “Não tenho”; quando não faltar nada, ele mostra “Conferido”. No fim, a **tabela mês a mês** (entra, sai, sobra e acumulado), como na planilha: toque para abrir. |
 | Quanto já guardei e para quê? | **Metas**: o total guardado, quanto terá em 12 meses seguindo o plano e, numa lista só, a reserva de emergência, cada meta e outros investimentos, com barra de progresso. |
 | Como me manter animado? | **Conquistas** (toque no seu nível, no topo): nível, XP, semanas em dia e medalhas (toque numa medalha para ver o que ela pede). |
@@ -115,7 +115,7 @@ Botão **+** → ícone ⬇︎, ou *Ajustes › Importar extrato ou fatura*.
   não entra de novo. **Não apareceram no extrato**: as contas do período sem lançamento ligado (abertas quando são até
   3); toque numa e escolha o lançamento que é ela (se o item do plano é a fatura do cartão, o pagamento da fatura, que a
   importação ignora, também aparece; ligada assim, a linha diz *você escolheu*). Depois de ligar uma vez, o app
-  reconhece sozinho nas próximas importações. Contas pagas adiantado (aluguel no dia 30 para o dia 5) também casam. Na
+  reconhece sozinho nas próximas importações. Contas pagas adiantado (aluguel no dia 30 para o dia 5) também casam e ficam no mês em que foram pagas (regime de caixa). Uma conta já marcada como paga num dia longe do lançamento (mais de 15 dias) não é trocada por ele: o Pix de 30/11 paga o aluguel de dezembro, não o de novembro marcado em 05/11. Na
   revisão, *N ligados a contas do plano* lista quais, com **Rever as contas do plano**.
 - **Extrato ou fatura:** o texto colado (ou o PDF) é lido como fatura do cartão pelas palavras dela (limite, pagamento
   mínimo, vencimento…) e como extrato pelas da conta (Pix, TED, saldo do dia, D/C no fim da linha…). O pagamento da
@@ -200,23 +200,34 @@ Nubank são tratados como investimento/resgate e saques vão para *Saque em dinh
 - Na aba **Mês**, toque no nome de um grupo para ver o detalhe por item. Toque no ícone do grupo (ou num item aberto)
   e os lançamentos mostram só os daquela categoria; tocar de novo, ou em **Ver todos**, volta a mostrar tudo.
 
+## Regime de caixa
+
+O app conta o dinheiro quando ele entra ou sai da conta, como o extrato do banco: cada lançamento fica no mês da data
+dele, e o saldo final de um mês é o saldo anterior do seguinte. Uma conta do plano paga em outro mês (a prestação de
+novembro paga em 5 de dezembro, o aluguel de dezembro pago em 30 de novembro) fica no mês em que foi paga, ligada à conta
+do mês dela: a lista mostra *conta de novembro* e a conta aparece paga (*Pago · 30 nov (em novembro)*). Assim o mês que
+já fechou não muda depois. Lançamentos de versões antigas que ficavam no mês da conta passam sozinhos para o mês da data
+quando o app abre.
+
 ## Conta que não foi paga (ou não entrou) no mês
 
 Uma conta do plano só conta como paga quando é marcada (**Paguei**/**Recebi**), quando vem do extrato ligada a ela
-(conciliação) ou quando o débito automático está ligado. Na lista de lançamentos, cada uma diz de onde veio:
-*marcado como pago*, *extrato* ou *automático*.
+(conciliação), quando você confirma um lançamento parecido ou quando o débito automático está ligado. Na lista de
+lançamentos, cada uma diz de onde veio: *marcado como pago*, *extrato* ou *automático*.
 
 Quando o mês vira, o que ficou sem pagar ou sem receber **não some e não vira pago**:
 
 - Continua no Início, em *A pagar* (*venceu em 24/11*, conta como vencida) ou em *A receber* (*não entrou em 30/11*),
   junto com as contas do mês novo, com a frase *N contas de novembro ainda em aberto*. Também aparece no check-in.
-- Entra na sobra prevista do mês novo (o que ainda vai sair ou entrar), até ser marcada ou dispensada. Vale para contas
-  e receitas de até 3 meses atrás (desde que o app começou a ser usado); verbas do dia a dia e o que era para guardar
-  ficam de fora, porque não pagar não vira dívida.
-- **Paguei**/**Recebi** com atraso: o lançamento fica no mês da conta (como no plano), com a data de quando foi marcado.
-  A sobra prevista não muda, porque a conta já estava contada.
+- Entra na sobra prevista do mês atual (o que ainda vai sair ou entrar), até ser paga ou dispensada, sem limite de tempo
+  (desde que o app começou a ser usado): dívida não some sozinha. Verbas do dia a dia e o que era para guardar ficam de
+  fora, porque não pagar não vira dívida.
+- **Paguei**/**Recebi** com atraso: o lançamento entra no mês em que foi pago (hoje, ou a data escolhida), ligado à conta
+  do mês dela. A sobra prevista não muda, porque a conta já estava contada, e o mês que fechou continua igual ao banco.
 - Tocar na conta abre a folha com **Não vou pagar** (ou **Não vou receber**): ela sai das contas em aberto e da sobra
   prevista (com **Desfazer**). Pagou só parte? Marque o valor pago e use *Passar o resto para o mês seguinte*.
+- Se um lançamento daquele mês parece ser o pagamento, a conta vencida aparece como *nov · parece paga: …*, para
+  **Confirmar** ou dizer **Não é**; enquanto isso, ela não entra na sobra prevista (o dinheiro já saiu naquele mês).
 
 ## Débito automático
 
@@ -284,7 +295,7 @@ sincronizar com a conta do Claude. Para levar o que você já lançou: no link d
 
 - Nada é conectado ao seu banco: você lança e o app planeja.
 - No link do Claude, os dados ficam na área privada da sua conta (nem o dono do artefato vê os dados de outra pessoa).
-- No app instalado, os dados ficam no navegador do celular. Há backup/restauração em `.json` e exportação em `.csv` (a dos lançamentos traz o mês em que cada um conta e a coluna *No saldo*, com o sinal: a soma dela é o saldo do app).
+- No app instalado, os dados ficam no navegador do celular. Há backup/restauração em `.json` e exportação em `.csv` (a dos lançamentos traz o mês em que cada um conta, a coluna *No saldo*, com o sinal: a soma dela é o saldo do app, e *Conta de*, o mês da conta do plano paga adiantado ou com atraso).
 - Prints, PDFs e extratos são lidos no próprio aparelho. O app não usa o Claude para ler nem para categorizar.
 
 ## Para desenvolver

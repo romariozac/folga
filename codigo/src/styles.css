@@ -4775,3 +4775,11 @@ details.tech code {
   flex: none;
   margin-top: 2px;
 }
+/* conta que parece paga por um lançamento: pede confirmação */
+.tick.guess {
+  border-style: dashed;
+}
+.due.guess {
+  color: var(--ink-2);
+  font-weight: 600;
+}
