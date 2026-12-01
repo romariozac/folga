@@ -213,39 +213,6 @@ do mês dela: a lista mostra *conta de novembro* e a conta aparece paga (*Pago �
 já fechou não muda depois. Lançamentos de versões antigas que ficavam no mês da conta passam sozinhos para o mês da data
 quando o app abre.
 
-## Saldo do app e saldo do banco (cartão de crédito)
-
-As compras no cartão contam no dia da compra: saem do saldo do app no mês em que foram feitas, porque é o dinheiro
-daquele mês que vai pagar a fatura. No banco, elas só saem quando a fatura é paga (o pagamento da fatura que aparece no
-extrato não conta de novo como gasto). Por isso: **saldo no app + cartão ainda não pago = saldo no banco**.
-
-Na aba **Mês**, tocar em **Saldo final** abre essa conta:
-
-```
-  Saldo no app                      4.156,82
-+ No cartão, ainda não pago           900,00
-= Deve estar no banco               5.056,82
-
-De onde vem o cartão em aberto
-  Em aberto em 01/12 (você informou)  900,00
-+ Compras no cartão depois              0,00
-− Faturas pagas (importação)            0,00
-```
-
-- Na primeira vez, o app pede **quanto está em aberto no cartão hoje** (a fatura fechada ainda não paga mais a fatura
-  aberta, sem as parcelas futuras). Depois ele acompanha sozinho: soma as compras no cartão e desconta as faturas pagas.
-- **Compras no cartão:** as importadas da fatura já entram marcadas; as lançadas à mão, com o botão **💳** ao lado da data
-  na tela de lançar (ou em *Editar lançamento*). Se a fatura importada reconhecer uma compra que você lançou à mão, ela
-  passa a ser do cartão. Na lista, essas compras mostram *cartão*.
-- **Faturas pagas:** o pagamento da fatura que a importação ignora (no extrato, ou o *pagamento recebido* na própria
-  fatura) é anotado e abate o que está em aberto; o mesmo pagamento nos dois conta uma vez.
-- **O banco mostra outro valor?** Digite o saldo do banco: a tela mostra a diferença e corrige o cartão em aberto ou o
-  saldo do app (os meses se ajustam juntos), com **Desfazer**.
-- **Saldo do app negativo** é normal quando as compras do mês no cartão passaram do que entrou: a diferença é paga com o
-  dinheiro do mês seguinte, no vencimento da fatura. Mas o banco não fica negativo (fora o limite da conta): se a conta
-  der “deve estar no banco” negativo, a janela avisa que o cartão em aberto está menor do que é (precisa ser pelo menos o
-  saldo negativo do app), já abre o campo do saldo do banco e destaca **Corrigir o cartão**.
-
 ## Conta que não foi paga (ou não entrou) no mês
 
 Uma conta do plano só conta como paga quando é marcada (**Paguei**/**Recebi**), quando vem do extrato ligada a ela

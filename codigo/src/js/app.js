@@ -160,9 +160,6 @@ document.addEventListener('click', (e) => {
     case 'bill-undo':
       SH.unpayBill(d.line, d.mk);
       break;
-    case 'bank-check':
-      SH.openBankCheck(d.mk);
-      break;
     case 'bill-confirm':
       SH.confirmGuessQuick(d.line, d.mk);
       break;
@@ -327,6 +324,31 @@ document.addEventListener(
   true
 );
 
+/**
+ * A conta “saldo do app e do banco” saiu do app: apaga o que ela tinha guardado (o cartão em aberto informado, as faturas
+ * pagas anotadas e a marca de compra no cartão nos lançamentos). Nada disso entrava nos saldos.
+ */
+function dropCardTracking() {
+  const S = ctx.S;
+  const keys = [];
+  if (S.core.settings && 'cardStart' in S.core.settings) delete S.core.settings.cardStart;
+  if ('cardPays' in S.core) {
+    delete S.core.cardPays;
+    keys.push('core');
+  }
+  for (const mk in S.months) {
+    let ch = false;
+    for (const t of S.months[mk].tx)
+      if ('cc' in t) {
+        delete t.cc;
+        ch = true;
+      }
+    if (ch) keys.push('m-' + mk);
+  }
+  if (keys.length && !keys.includes('core')) keys.push('core');
+  if (keys.length) store.save(keys);
+}
+
 /** Regime de caixa: pagamentos de versões antigas que ficavam no mês da conta vão para o mês da data deles. */
 function cashMove() {
   const moved = M.cashMigrate(ctx.S);
@@ -389,6 +411,7 @@ async function boot() {
     first = store.initRemote({
       onRemote: () => {
         cashMove();
+        dropCardTracking();
         render();
       },
       onStatus: () => {},
@@ -402,6 +425,7 @@ async function boot() {
   const startHash = (location.hash || '').slice(1);
   if (store.migrated) store.save(['core']);
   cashMove();
+  dropCardTracking();
   A.syncLinkedTxCats();
   const autoDone = A.autoPayDue();
   const events = A.closePastMonths();

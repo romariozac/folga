@@ -147,7 +147,6 @@ export function defaultCore() {
       favs: [...DEFAULT_FAVS],
       planSkip: [], // “Conferir o plano”: sugestões que a pessoa disse que não tem (ids de PLAN_CHECKS)
       dupSkip: [], // conciliar no mês: pares (conta do plano | lançamento do extrato) que a pessoa disse que não são
-      cardStart: null, // cartão: quanto estava em aberto (comprado e ainda não pago) num dia, informado pela pessoa: { d, v }
     },
     cats: DEFAULT_CATS.map((c) => ({ ...c })),
     plan: [],
@@ -157,9 +156,6 @@ export function defaultCore() {
     autoSkip: {}, // contas automáticas desmarcadas: { 'linhaId@YYYY-MM': 1 }
     lateSkip: {}, // contas vencidas de meses anteriores que a pessoa disse que não vai pagar ou receber: { 'linhaId@YYYY-MM': 1 }
     closes: {}, // fechamento do mês: como foi coberto o que faltou (ver CLOSE_HOW)
-    // cartão de crédito: faturas pagas vistas na importação (o pagamento não conta como gasto, mas abate o que está em
-    // aberto no cartão): [{ id, d, v, fp }]. O ponto de partida fica em settings.cardStart = { d, v }
-    cardPays: [],
     game: {
       xp: 0,
       badges: {},
@@ -640,32 +636,6 @@ export function cashMigrate(S) {
     }
   }
   return [...changed];
-}
-
-/**
- * Saldo do app e saldo do banco. As compras no cartão (t.cc) saem do saldo do app no dia da compra; no banco, só quando a
- * fatura é paga. O que está em aberto no cartão numa data (ref): o valor informado no ponto de partida
- * (settings.cardStart = { d, v }), mais as compras no cartão depois dele (estornos abatem), menos as faturas pagas depois
- * dele (core.cardPays). null se a pessoa ainda não informou o ponto de partida; before: true se ref é antes dele.
- */
-export function cardOpen(S, ref = isoDate()) {
-  const st = S.core.settings.cardStart;
-  if (!st) return null;
-  if (ref < st.d) return { start: st, before: true };
-  // depois do ponto de partida: os dias seguintes e, no mesmo dia, só o que foi lançado à mão depois de a pessoa
-  // informar (o valor em aberto que ela viu no app do cartão já tinha as compras e o pagamento importados daquele dia)
-  const after = (d, at, imported) => d > st.d || (d === st.d && !imported && (at || 0) > (st.at || Infinity));
-  let buys = 0;
-  for (const mk in S.months) for (const t of S.months[mk].tx) if (t.cc && t.d <= ref && after(t.d, t.t, t.im)) buys += t.v;
-  let paid = 0;
-  for (const p of S.core.cardPays || []) if (p.d <= ref && after(p.d, p.at, true)) paid += p.v;
-  return { start: st, buys, paid, open: st.v + buys - paid };
-}
-
-/** Saldo do app no fim do mês mk (no mês atual, até hoje: o que já aconteceu). */
-export function appBalance(S, mk) {
-  const cm = isoDate().slice(0, 7);
-  return mk >= cm ? carryIn(S, mk) + monthCalc(S, mk).saldoReal : carryIn(S, addMonths(mk, 1));
 }
 
 /** Resultado realizado de um mês: entradas − despesas − o que foi guardado. */
