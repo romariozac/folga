@@ -5,6 +5,7 @@ import * as M from './model.js';
 import * as G from './game.js';
 import { store } from './store.js';
 import { toast, celebrate } from './ui.js';
+import { goesToCard } from './importer.js';
 
 const S = () => ctx.S;
 export const xpOf = (events) => (events.find((e) => e.type === 'xp') || {}).amount || 0;
@@ -1135,6 +1136,21 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     if (it.kind === 'invest' && !it.refund) investMonths.add(mk);
   }
   if (skips.length) st.core.settings.dupSkip = [...(st.core.settings.dupSkip || []), ...skips].slice(-300);
+  // fatura: a compra que já tinha sido lançada à mão sem o 💳 (como débito) passa a ser compra no cartão desta fatura,
+  // como as importadas: com a data da compra do banco, sai do saldo quando a fatura for paga e a fatura do app fica
+  // igual à do banco. A categoria e a descrição continuam as que você escolheu. Desfazer devolve como estava.
+  const toCard = [];
+  if (card)
+    for (const it of items) {
+      if (!goesToCard(it)) continue;
+      const b = st.months[it.match.mk];
+      const t = b && b.tx.find((x) => x.id === it.match.tx.id);
+      if (!t || t.card || t.p || t.k !== 'despesa') continue;
+      const rec = M.fatPaidRec(st, card.id, card.due);
+      toCard.push({ mk: it.match.mk, id: t.id, before: { ...t } });
+      Object.assign(t, { card: card.id, buy: it.moved ? t.d : it.date, fat: card.due });
+      moveTx(t, it.match.mk, rec ? rec.d : card.due, keys);
+    }
   // extrato da conta: o pagamento da fatura (que não conta como gasto, porque as compras já estão lançadas) confirma a
   // fatura do cartão que vence perto daquele dia: as compras dela passam a ter saído no dia do pagamento
   const fatsPaid = [];
@@ -1159,7 +1175,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
       keys.add('core');
     }
   // fatura importada: se o extrato já tinha mostrado o pagamento dela, ela fica paga com ele
-  if (card && count && !M.fatPaidRec(st, card.id, card.due)) {
+  if (card && (count || toCard.length) && !M.fatPaidRec(st, card.id, card.due)) {
     const p = (st.core.fatPend || []).filter((x) => near(x.d, card.due)).sort((a, b) => Math.abs(U.daysBetween(a.d, card.due)) - Math.abs(U.daysBetween(b.d, card.due)))[0];
     if (p) {
       st.core.fatPend = st.core.fatPend.filter((x) => x !== p);
@@ -1173,6 +1189,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     prevRules.push([r.key, st.core.rules[r.key]]);
     st.core.rules[r.key] = r.cat;
   }
+  if (toCard.length) st.core.settings.lastImport = today();
   if (count) {
     st.core.settings.lastImport = today();
     g.totalTx = (g.totalTx || 0) + count;
@@ -1191,7 +1208,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     for (const m of new Set([...keys].filter((k) => k.startsWith('m-')).map((k) => k.slice(2)).concat(items.filter((it) => it.status === 'add' && it.p && it.billMk).map((it) => it.billMk)))) checkAllBills(m, events);
   }
   store.save([...keys]);
-  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, fatsPaid, pendAdded, pendUsed } };
+  return { events, count, out, inn, linked, replaced, dropped, toCard: toCard.length, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, fatsPaid, pendAdded, pendUsed, toCard } };
 }
 
 /** Desfaz uma importação: tira os lançamentos que ela criou, devolve os acertos trocados e as regras e o XP. */
@@ -1200,6 +1217,18 @@ export function undoImport(res) {
   const u = res.undo;
   const keys = new Set(['core']);
   for (const f of u.fatsPaid || []) unpayFatura(f.card, f.fat);
+  // compras lançadas à mão que tinham passado para o cartão: voltam como estavam (o pagamento da fatura pode tê-las
+  // mudado de mês, então procura em todos)
+  for (const { mk, id, before } of u.toCard || []) {
+    for (const m of Object.keys(st.months)) {
+      const b = st.months[m];
+      if (!b.tx.some((t) => t.id === id)) continue;
+      b.tx = b.tx.filter((t) => t.id !== id);
+      keys.add('m-' + m);
+    }
+    (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(before);
+    keys.add('m-' + mk);
+  }
   if (u.pendAdded && u.pendAdded.length) st.core.fatPend = (st.core.fatPend || []).filter((p) => !u.pendAdded.includes(p.id));
   if (u.pendUsed && u.pendUsed.length) st.core.fatPend = [...(st.core.fatPend || []), ...u.pendUsed];
   for (const { mk, id } of u.added) {

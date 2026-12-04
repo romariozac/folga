@@ -813,6 +813,8 @@ export function buildBatch(S, parsed, type = parsed.type || 'conta', flip = fals
     if (!t) continue;
     t.used = true;
     it.match = { type: 'tx', tx: t, mk: t.mk, name: t.n || M.catById(S, t.c).name, tier: 'ok' };
+    // fatura: a compra lançada à mão sem o 💳 (como débito) passa a ser compra no cartão desta fatura ao lançar
+    if (type === 'cartao' && it.kind === 'despesa' && !resg && !t.card) it.toCard = true;
     setLink(it, true);
   }
 
@@ -1011,6 +1013,9 @@ export function reconcile(S, items, cx = concContext(S)) {
   }
 }
 
+/** Compra da fatura que já foi lançada à mão sem o 💳 (e continua ligada a ela): ao lançar, vira compra no cartão. */
+export const goesToCard = (it) => !!(it.toCard && it.link && it.status === 'dup' && it.match && it.match.type === 'tx');
+
 /** Liga (ou desliga) o lançamento ao par. Guarda como ele estava, para voltar igual se desligar. */
 export function setLink(it, on) {
   if (!it.match || !!it.link === on) return;
@@ -1019,7 +1024,7 @@ export function setLink(it, on) {
     const m = it.match;
     // carry: mandar o resto (pagou menos que o previsto) para o mês seguinte; vem marcado se a marcação já mandava
     if (m.type === 'bill') Object.assign(it, { status: 'add', cat: m.line.cat, how: 'plano', p: m.line.id, billName: m.line.name, billMk: m.mk, replaces: m.tx ? { mk: m.txMk || m.mk, id: m.tx.id } : null, carry: !!(m.tx && m.tx.carry) });
-    else Object.assign(it, { status: 'dup', reason: `Você já lançou: ${m.name} em ${U.dayLabel(m.tx.d).toLowerCase()}`, dupOf: m.tx.id });
+    else Object.assign(it, { status: 'dup', reason: `Você já lançou: ${m.name} em ${U.dayLabel(m.tx.d).toLowerCase()}${it.toCard ? ', sem o 💳: passa para o cartão' : ''}`, dupOf: m.tx.id });
     it.link = true;
   } else {
     Object.assign(it, it.pre);

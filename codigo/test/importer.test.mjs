@@ -96,6 +96,26 @@ test('compra no cartão já lançada à mão é reconhecida pela data da compra 
   S.months['2026-12'] = { tx: [{ id: 'm', d: '2026-12-09', buy: '2026-11-25', fat: '2026-12-09', card: 'k', v: 10000, k: 'despesa', c: 'combustivel', n: 'Posto' }] };
   const items = batch(S, 'Vencimento 09/12/2026 Limite total 1.000,00\n25/11 POSTO SHELL 100,00', 'cartao');
   assert.equal(byDesc(items, /POSTO/).status, 'dup');
+  assert.ok(!IM.goesToCard(byDesc(items, /POSTO/)), 'já é compra no cartão: fica como está');
+});
+
+test('fatura: compra lançada à mão sem o 💳 (débito) é reconhecida e vai para o cartão; “Não é” desfaz', () => {
+  const S = M.emptyState();
+  S.core.cards = [{ id: 'k', name: 'Itaú', close: 2, due: 9 }];
+  S.months['2026-11'] = { tx: [{ id: 'm', d: '2026-11-26', v: 10000, k: 'despesa', c: 'combustivel', n: 'Posto' }] };
+  const items = batch(S, 'Vencimento 09/12/2026 Limite total 1.000,00\n25/11 POSTO SHELL 100,00\n28/11 IFOOD 45,90', 'cartao');
+  const posto = byDesc(items, /POSTO/);
+  assert.equal(posto.status, 'dup');
+  assert.ok(IM.goesToCard(posto));
+  assert.match(posto.reason, /sem o 💳: passa para o cartão/);
+  assert.ok(!IM.goesToCard(byDesc(items, /IFOOD/)), 'a compra nova entra normalmente');
+  IM.setLink(posto, false);
+  assert.ok(!IM.goesToCard(posto), '“Não é o mesmo”: não mexe no que foi lançado');
+  assert.equal(posto.status, 'add');
+  // extrato da conta: o débito lançado à mão continua débito
+  const ext = batch(S, '26/11 COMPRA DEBITO POSTO SHELL -100,00\n27/11 PIX RECEBIDO ANA 10,00', 'conta');
+  assert.equal(byDesc(ext, /POSTO/).status, 'dup');
+  assert.ok(!IM.goesToCard(byDesc(ext, /POSTO/)));
 });
 
 test('resgate lançado ao concluir uma meta não entra de novo pelo extrato', () => {

@@ -277,7 +277,12 @@ export function openImport() {
         const lines = [];
         if (tv.length) lines.push(`<b>${U.plural(tv.length, 'para você confirmar', 'para você confirmar')}:</b> o valor bate, mas pode não ser a mesma coisa`);
         if (ok.length) lines.push(`<b>${U.plural(ok.length, 'ligada sozinha', 'ligadas sozinhas')}:</b> ${short(ok.map((it) => it.billName))}`);
-        if (dup.length) lines.push(`<b>${U.plural(dup.length, 'lançamento que você já tinha feito', 'lançamentos que você já tinha feito')}:</b> não ${dup.length === 1 ? 'entra' : 'entram'} de novo`);
+        if (dup.length) {
+          // na fatura, o que foi lançado à mão sem o 💳 passa para o cartão
+          const nc = st.type === 'cartao' ? dup.filter((it) => IM.goesToCard(it)).length : 0;
+          const ncTxt = !nc ? '' : nc === dup.length ? ` e ${nc === 1 ? 'passa' : 'passam'} para o cartão` : ` (${nc === 1 ? '1 passa' : `${nc} passam`} para o cartão)`;
+          lines.push(`<b>${U.plural(dup.length, 'lançamento que você já tinha feito', 'lançamentos que você já tinha feito')}:</b> não ${dup.length === 1 ? 'entra' : 'entram'} de novo${ncTxt}`);
+        }
         if (loose.length) lines.push(`<b>${loose.length === 1 ? '1 conta do plano não apareceu' : `${loose.length} contas do plano não apareceram`}</b> ${srcIn()}: ${short(loose.map((b) => b.line.name))}`);
         return `<div class="conc-sum"><span class="imp-ic">🔗</span><div><h3>Contas do plano</h3>${lines.map((l) => `<p>${l}</p>`).join('')}${tv.length ? '' : `<button type="button" class="link small" data-go="conc">Ver as contas do plano</button>`}</div></div>`;
       };
@@ -306,7 +311,10 @@ export function openImport() {
       /** O que acontece com o par, ligado ou não (e, sem resposta, o que cada resposta faz). */
       const outcome = (it) => {
         const m = it.match;
-        if (m.type === 'tx') return it.link ? { t: 'Não entra de novo: fica o que você lançou.' } : { t: 'Entra de novo: fica duas vezes.', warn: true };
+        if (m.type === 'tx')
+          return it.link
+            ? { t: it.toCard ? 'Não entra de novo: o que você lançou sem o 💳 passa para o cartão e conta quando a fatura for paga.' : 'Não entra de novo: fica o que você lançou.' }
+            : { t: 'Entra de novo: fica duas vezes.', warn: true };
         const name = `“${esc(m.line.name)}”`;
         const L = LBL[m.line.kind];
         if (m.tier === 'talvez' && !it.link && !it.decided)
@@ -655,6 +663,8 @@ export function openImport() {
         const add = st.items.map((it, i) => ({ it, i })).filter(({ it }) => it.status === 'add');
         const ign = st.items.map((it, i) => ({ it, i })).filter(({ it }) => it.status === 'ignore');
         const dup = st.items.map((it, i) => ({ it, i })).filter(({ it }) => it.status === 'dup');
+        // compras desta fatura que já tinham sido lançadas à mão sem o 💳: passam para o cartão ao lançar
+        const conv = st.type === 'cartao' ? dup.filter(({ it }) => IM.goesToCard(it)) : [];
         const gastos = U.sum(add.filter(({ it }) => it.kind === 'despesa'), ({ it }) => (it.refund ? -it.amount : it.amount));
         const receitas = U.sum(add.filter(({ it }) => it.kind === 'receita'), ({ it }) => it.amount);
         const guardado = U.sum(add.filter(({ it }) => it.kind === 'invest'), ({ it }) => it.amount);
@@ -673,6 +683,7 @@ export function openImport() {
             <div><span>Lançamentos</span><b>${add.length}</b></div>
           </div>
           ${bills.length ? `<p class="ok-line">${IC.check} ${U.plural(bills.length, 'ligado', 'ligados')} a contas do plano: ${esc(U.listPT(bills.map(({ it }) => it.billName)))}.</p>` : ''}
+          ${conv.length ? `<p class="ok-line imp-tocard">${IC.check} ${conv.length === 1 ? 'Uma compra lançada à mão sem o 💳 passa' : `${conv.length} compras lançadas à mão sem o 💳 passam`} para o cartão${cardOf() ? ` ${esc(cardOf().name)}` : ''}: ${listOf(conv)}. ${conv.length === 1 ? 'Ela conta' : 'Elas contam'} quando a fatura for paga, sem lançar de novo.</p>` : ''}
           ${
             wrong.length
               ? `<label class="tog"><input type="checkbox" data-drop-wrong ${st.dropWrong ? 'checked' : ''}><span>Apagar ${wrong.length === 1 ? 'a compra negada que já tinha entrado' : `as ${wrong.length} compras negadas que já tinham entrado`} numa leitura anterior: ${listOf(wrong)}</span></label>`
@@ -690,7 +701,7 @@ export function openImport() {
           ${ign.length ? `<h3 class="group">Ignorados<span>${ign.length}</span></h3>${st.open.ign ? `<ul class="txs">${ign.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="ign">Ver por quê</button>`}` : ''}
           ${dup.length ? `<h3 class="group">Já lançados antes<span>${dup.length}</span></h3>${st.open.dup ? `<ul class="txs">${dup.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="dup">Ver quais</button>`}` : ''}
           <p class="help">Entradas e saídas vieram trocadas? <button type="button" class="link" data-flip>Inverter</button></p>
-          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${(add.length || drop) && !noCard ? '' : 'disabled'}>${add.length || !drop ? `Lançar ${U.plural(add.length, 'item', 'itens')} · +30 XP` : `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}`}</button></div>`;
+          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${(add.length || drop || conv.length) && !noCard ? '' : 'disabled'}>${add.length || (!drop && !conv.length) ? `Lançar ${U.plural(add.length, 'item', 'itens')} · +30 XP` : drop ? `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}` : `Passar ${conv.length === 1 ? 'a compra' : `as ${conv.length} compras`} para o cartão`}</button></div>`;
       };
 
       const draw = (keepScroll = false) => {
@@ -995,12 +1006,14 @@ export function openImport() {
           close();
           ctx.render();
           const dropTxt = res.dropped ? `${res.dropped === 1 ? 'Apagada 1 compra negada' : `Apagadas ${res.dropped} compras negadas`} que tinham entrado antes.` : '';
+          const cardTxt = res.toCard ? `${res.toCard === 1 ? '1 compra lançada à mão passou' : `${res.toCard} compras lançadas à mão passaram`} para o cartão.` : '';
+          const extra = [dropTxt, cardTxt].filter(Boolean).join(' ');
           A.notify(
-            res.count || !res.dropped
-              ? `Importado: <b>${U.plural(res.count, 'lançamento', 'lançamentos')}</b>${res.linked ? ` (${U.plural(res.linked, 'ligado', 'ligados')} a contas do plano)` : ''}${res.out ? ` · gastos ${m0(res.out)}` : ''}${res.inn ? ` · receitas ${m0(res.inn)}` : ''}.${dropTxt ? `<br><small>${dropTxt}</small>` : ''}`
-              : dropTxt,
+            res.count || (!res.dropped && !res.toCard)
+              ? `Importado: <b>${U.plural(res.count, 'lançamento', 'lançamentos')}</b>${res.linked ? ` (${U.plural(res.linked, 'ligado', 'ligados')} a contas do plano)` : ''}${res.out ? ` · gastos ${m0(res.out)}` : ''}${res.inn ? ` · receitas ${m0(res.inn)}` : ''}.${extra ? `<br><small>${extra}</small>` : ''}`
+              : extra,
             res.events,
-            res.count || res.dropped
+            res.count || res.dropped || res.toCard
               ? {
                   label: 'Desfazer',
                   fn: () => {

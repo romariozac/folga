@@ -107,7 +107,8 @@ Botão **+** → ícone ⬇︎, ou *Ajustes › Importar extrato ou fatura*.
   - a conta ainda estava em aberto: ela fica paga, com o valor do extrato;
   - a conta já estava marcada (por você ou no **automático**): fica só o lançamento do extrato, no lugar da marcação,
     com o valor e a data reais (ex.: a “Luz” de R$ 150 marcada sozinha vira o débito da Energisa de R$ 187,32);
-  - você já tinha lançado à mão (mesmo valor, até 3 dias de diferença): não lança de novo.
+  - você já tinha lançado à mão (mesmo valor, até 3 dias de diferença): não lança de novo. Na fatura do cartão, se você
+    tinha lançado sem o **💳** (como débito), o lançamento passa a ser compra no cartão daquela fatura (veja abaixo).
 
   A tela **Contas do plano** tem quatro partes. **Confirme**: quando só o valor bate (um Pix de R$ 1.200 perto do dia do
   aluguel), o cartão mostra o lançamento e a conta lado a lado, com o motivo, e diz antes da resposta o que cada uma faz
@@ -226,6 +227,14 @@ A compra no cartão conta **quando a fatura é paga**, como no extrato do banco:
 - **Cada compra** mostra a data dela e a fatura: *Combustível · 25 nov · cartão Itaú · fatura de 09/12, a pagar*. Lançada
   à mão, toque no **💳** ao lado da data (com mais de um cartão, cada toque passa para o próximo); em *Editar lançamento*,
   o campo *Pagamento* troca entre débito e cartão.
+- **Esqueceu o 💳?** Ao importar a fatura, a compra que você tinha lançado à mão como débito (mesmo valor, até 3 dias de
+  diferença) não entra de novo: ela passa a ser compra no cartão daquela fatura, com a data da compra do banco, e conta
+  quando a fatura for paga. A categoria e a descrição continuam as suas. A revisão avisa antes (*Uma compra lançada à
+  mão sem o 💳 passa para o cartão Itaú: …*) e **Desfazer** devolve como estava. A fatura do app fica igual à do banco.
+- **A fatura não tem categoria própria:** ela junta as compras para você pagar. Os R$ 50 de combustível ficam em
+  *Combustível* e aparecem dentro da *Fatura Itaú*; quando a fatura é paga, entram no realizado de *Combustível*, no dia
+  do pagamento. Nada conta duas vezes. Só o resto que passa para a fatura seguinte (pagou só parte) fica em *Juros e
+  anuidade do cartão*.
 - **A fatura é uma conta** em *Contas do mês › A pagar* (*Fatura Itaú · vence dia 9 · 3 compras · R$ 166*). Enquanto não é
   paga, as compras ficam fora do realizado (na aba Mês, no grupo *No cartão (fatura a pagar)*), mas entram na sobra
   prevista e nas barras das categorias (*no cartão R$ …*). Tocando, aparecem as compras e **Paguei**, com o valor e o dia.
@@ -250,6 +259,11 @@ Quando o mês vira, o que ficou sem pagar ou sem receber **não some e não vira
 
 - Continua no Início, em *A pagar* (*venceu em 24/11*, conta como vencida) ou em *A receber* (*não entrou em 30/11*),
   junto com as contas do mês novo, com a frase *N contas de novembro ainda em aberto*. Também aparece no check-in.
+- Na aba **Mês**, embaixo do previsto x realizado: *Contas de novembro em aberto: −R$ 810,00 (Prestação casa R$ 730,00 e
+  Celular R$ 80,00). Não estão no previsto de dezembro, mas ainda vão sair: contando elas, o mês deve fechar em …, como
+  no Início.* O *Previsto* da tabela é só o plano do mês; a sobra do Início conta também o que ficou em aberto. A linha
+  explica a diferença, inclui faturas do cartão vencidas e receitas que não entraram, e **Ver as contas** abre essas
+  contas no Início. Com gasto acima do planejado, o aviso vermelho diz onde o mês fecha contando os dois.
 - Entra na sobra prevista do mês atual (o que ainda vai sair ou entrar), até ser paga ou dispensada, sem limite de tempo
   (desde que o app começou a ser usado): dívida não some sozinha. Verbas do dia a dia e o que era para guardar ficam de
   fora, porque não pagar não vira dívida.
