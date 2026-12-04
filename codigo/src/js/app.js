@@ -160,6 +160,11 @@ document.addEventListener('click', (e) => {
     case 'bill-undo':
       SH.unpayBill(d.line, d.mk);
       break;
+    case 'fat-open': {
+      const [card, fat] = d.key.split('@');
+      SH.openFatura(card, fat);
+      break;
+    }
     case 'bill-confirm':
       SH.confirmGuessQuick(d.line, d.mk);
       break;

@@ -6,7 +6,8 @@ import * as G from './game.js';
 import * as A from './actions.js';
 import { store } from './store.js';
 import { IC, $, $$, openSheet, closeSheet, sheetHead, confirmDialog, toast, vibrate } from './ui.js';
-import { legendHTML, mountChart, billsByFlowHTML, carryNote } from './views.js';
+import { legendHTML, mountChart, billsByFlowHTML, carryNote, fatItem, txRowHTML } from './views.js';
+import { openCards } from './cardsui.js';
 import { catBrowserHTML, catPickerHTML, catPickerClick, createFromSearch, openCategories } from './catui.js';
 import { openImport } from './importui.js';
 
@@ -34,7 +35,13 @@ export const readMonth = (form, name) => `${form.elements[name + '_y'].value}-${
 
 // =============== LANÇAMENTO RÁPIDO ===============
 export function openQuickAdd(kind = 'despesa') {
-  const q = { kind, cents: 0, cat: null, date: today(), note: '' };
+  const q = { kind, cents: 0, cat: null, date: today(), note: '', card: null };
+  const cards = S().core.cards || [];
+  const cardHint = () => {
+    const c = M.cardById(S(), q.card);
+    const f = c ? M.dueFor(c, q.date) : null;
+    return c ? `No cartão ${c.name}: entra na fatura que vence em ${f.slice(8, 10)}/${f.slice(5, 7)}, quando o dinheiro sai da conta.` : '';
+  };
   const maxCents = 9999999999;
 
   const dateOptions = () => {
@@ -61,6 +68,7 @@ export function openQuickAdd(kind = 'despesa') {
     <div class="qa-amount zero" aria-live="polite"><span class="cur">R$</span><span class="val">0,00</span></div>
     <div class="qa-meta">
       <label class="date-chip">${IC.month}<select data-f="date" aria-label="Data"></select><input type="date" data-f="date2" hidden></label>
+      ${cards.length ? `<button type="button" class="date-chip cc-chip" data-cc aria-pressed="false" aria-label="Compra no cartão de crédito" title="Compra no cartão de crédito">💳</button>` : ''}
       <input class="qa-note" data-f="note" placeholder="Descrição (opcional)" maxlength="80" aria-label="Descrição">
     </div>
     <p class="qa-hint"></p>
@@ -108,8 +116,14 @@ export function openQuickAdd(kind = 'despesa') {
         $('.qa-cats', el).innerHTML =
           list.map((c) => `<button type="button" class="cat ${c.id === q.cat ? 'on' : ''}" data-cat="${c.id}"><span class="emo">${c.emoji}</span><span class="cat-name">${esc(c.name)}</span></button>`).join('') +
           (more ? `<button type="button" class="cat" data-more-open><span class="emo more-emo">${IC.dots}</span><span class="cat-name">Mais</span></button>` : '');
-        $('.qa-hint', el).textContent = hint();
+        $('.qa-hint', el).textContent = q.card && q.kind === 'despesa' ? cardHint() : hint();
         el.querySelector('.qa').dataset.kind = q.kind;
+        const ccb = $('[data-cc]', el);
+        if (ccb) {
+          ccb.hidden = q.kind !== 'despesa';
+          ccb.classList.toggle('on', !!q.card);
+          ccb.setAttribute('aria-pressed', String(!!q.card));
+        }
         drawPick();
       };
       const drawAmount = () => {
@@ -121,12 +135,14 @@ export function openQuickAdd(kind = 'despesa') {
 
       const save = () => {
         if (!q.cents || !q.cat) return;
-        const res = A.addTx({ v: q.cents, k: q.kind, c: q.cat, d: q.date, n: q.note });
+        const card = q.kind === 'despesa' ? q.card : null;
+        const res = A.addTx({ v: q.cents, k: q.kind, c: q.cat, d: q.date, n: q.note, card });
         const cat = M.catById(S(), q.cat);
         close();
         vibrate(14);
         rerender();
-        A.notify(`${cat.emoji} ${esc(q.note || cat.name)} · <b>${money(q.cents)}</b>`, res.events, {
+        const cardTxt = card ? `<br><small>💳 Na fatura que vence em ${res.t.fat.slice(8, 10)}/${res.t.fat.slice(5, 7)}: conta quando ela for paga.</small>` : '';
+        A.notify(`${cat.emoji} ${esc(q.note || cat.name)} · <b>${money(q.cents)}</b>${cardTxt}`, res.events, {
           label: 'Desfazer',
           fn: () => {
             A.undoAdd(res);
@@ -167,6 +183,16 @@ export function openQuickAdd(kind = 'despesa') {
           return;
         }
         if (e.target.closest('[data-more-close]')) return closeMore();
+        const ccb = e.target.closest('[data-cc]');
+        if (ccb) {
+          // nenhum → primeiro cartão → segundo… → nenhum
+          const i = cards.findIndex((c) => c.id === q.card);
+          q.card = i + 1 < cards.length ? cards[i + 1].id : null;
+          ccb.classList.toggle('on', !!q.card);
+          ccb.setAttribute('aria-pressed', String(!!q.card));
+          $('.qa-hint', el).textContent = q.card ? cardHint() : hint();
+          return;
+        }
         const k = e.target.closest('[data-k]');
         if (k) {
           q.kind = k.dataset.k;
@@ -208,10 +234,12 @@ export function openQuickAdd(kind = 'despesa') {
             date2.focus();
           }
         } else q.date = dateSel.value;
+        if (q.card) $('.qa-hint', el).textContent = cardHint();
       });
       const endDate2 = () => {
         if (date2.hidden) return;
         if (date2.value) q.date = date2.value;
+        if (q.card) $('.qa-hint', el).textContent = cardHint();
         date2.hidden = true;
         dateSel.hidden = false;
         drawDate();
@@ -250,6 +278,10 @@ export function openQuickAdd(kind = 'despesa') {
 export function openTxEdit(mk, id) {
   const t = A.findTx(mk, id);
   if (!t) return;
+  // o resto de uma fatura paga em parte é mexido pela fatura
+  if (t.rot) return openFatura(t.card, t.fat);
+  const cards = S().core.cards || [];
+  const canCard = t.k === 'despesa' && (cards.length || t.card);
   let cat = t.c;
   const line = t.p ? A.lineById(t.p) : null;
   openSheet(
@@ -257,7 +289,13 @@ export function openTxEdit(mk, id) {
     <form class="form">
       <label class="field"><span>Valor</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" value="${U.moneyInput(t.v)}" required></div></label>
       <label class="field"><span>Descrição</span><input name="n" value="${esc(t.n || '')}" maxlength="80" placeholder="Opcional"></label>
-      <label class="field"><span>Data</span><input type="date" name="d" value="${t.d}" required></label>
+      <label class="field"><span>${t.card ? 'Data da compra' : 'Data'}</span><input type="date" name="d" value="${t.buy || t.d}" required></label>
+      ${
+        canCard
+          ? `<label class="field"><span>Pagamento</span><select name="card"><option value="">Débito, Pix ou dinheiro (sai no dia)</option>${cards.map((c) => `<option value="${c.id}" ${c.id === t.card ? 'selected' : ''}>💳 Cartão ${esc(c.name)} (sai no vencimento da fatura)</option>`).join('')}${t.card && !cards.some((c) => c.id === t.card) ? `<option value="${t.card}" selected>💳 Cartão (tirado da lista)</option>` : ''}</select>
+        ${t.card ? `<small class="help">Na fatura que vence em ${t.fat.slice(8, 10)}/${t.fat.slice(5, 7)}${M.cashed(S(), t) ? ' (paga)' : ''}.</small>` : ''}</label>`
+          : ''
+      }
       <div class="field"><span>Categoria</span><div class="cat-picker">${catPickerHTML(t.k, t.c)}</div></div>
       ${t.ap ? '<p class="card-sub">Lançamento aproximado, feito num acerto.</p>' : ''}
       ${line ? `<p class="card-sub">Ligado ao item do plano “${esc(line.name)}”.</p>` : ''}
@@ -298,7 +336,9 @@ export function openTxEdit(mk, id) {
           e.preventDefault();
           const v = U.parseMoney(form.elements.v.value);
           if (v <= 0) return form.elements.v.focus();
-          const nm = A.updateTx(mk, id, { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.d, c: cat });
+          const patch = { v, n: form.elements.n.value.trim(), d: form.elements.d.value || t.buy || t.d, c: cat };
+          if (form.elements.card) patch.card = form.elements.card.value || null;
+          const nm = A.updateTx(mk, id, patch);
           // pagamento com resto no mês seguinte: o resto acompanha o valor novo (some se pagou tudo)
           const nt = A.findTx(nm, id);
           if (nt && nt.carry && line) A.setRest(line, nt.pm || nm, nt, true);
@@ -312,7 +352,99 @@ export function openTxEdit(mk, id) {
 }
 
 // =============== CONTA DO PLANO ===============
+const fatOf = (lineId) => (lineId.startsWith('fat:') ? lineId.slice(4).split('@') : null);
+
+/**
+ * A fatura do cartão: as compras dela, quanto falta pagar e “Paguei” (com o valor; pagou menos, o resto vai para a
+ * próxima fatura, no rotativo). Depois de paga, as compras passam a ter saído no dia do pagamento.
+ */
+export function openFatura(cardId, fat) {
+  const st = S();
+  const f = M.faturaIndex(st).find((x) => x.card === cardId && x.fat === fat);
+  if (!f) return;
+  const card = M.cardById(st, cardId);
+  const name = card ? card.name : 'do cartão';
+  const nf = M.nextDue(card, fat);
+  const rows = f.txs
+    .map(({ t, mk }) => ({ ...t, mk }))
+    .sort((a, b) => (b.buy || b.d).localeCompare(a.buy || a.d))
+    .map(txRowHTML)
+    .join('');
+  const restLabel = (v) => `Passar o resto (${money(f.total - v)}) para a próxima fatura (vence ${nf.slice(8, 10)}/${nf.slice(5, 7)})`;
+  const late = !f.paid && fat < today();
+  openSheet(
+    `${sheetHead(`Fatura ${esc(name)}`, `Vence em ${U.longDate(fat).toLowerCase()}`)}
+    <div class="totals"><div><span>Total</span><b>${money(f.total)}</b></div><div><span>${f.paid ? 'Paga' : late ? 'Venceu' : 'A pagar'}</span><b>${f.paid ? money(f.paid.v) : U.plural(f.n, 'compra', 'compras')}</b></div></div>
+    ${
+      f.paid
+        ? `<p class="card-sub">Paga em ${U.dayLabel(f.paid.d).toLowerCase()}: as compras contam nesse dia.${f.paid.v < f.total ? ` Faltaram ${money(f.total - f.paid.v)}, que foram para a fatura seguinte.` : ''}</p>
+      <div class="row-btns"><button type="button" class="btn ghost" data-unpay>Desmarcar o pagamento</button></div>`
+        : `<p class="card-sub">${late ? 'Venceu e ainda não foi marcada como paga: as compras continuam no que vai sair.' : 'As compras contam quando a fatura for paga. Ao importar o extrato com o pagamento da fatura, ela é marcada sozinha.'}</p>
+      <form class="form" data-pay>
+        <label class="field"><span>Quanto pagou?</span><div class="money-in"><span>R$</span><input name="v" inputmode="decimal" value="${U.moneyInput(f.total)}" required></div></label>
+        <label class="tog rest-tog" data-rest-wrap hidden><input type="checkbox" name="rest" checked><span><span data-rest-txt></span><small class="help">No banco, o que fica da fatura entra no rotativo, com juros: a próxima vem maior.</small></span></label>
+        <label class="field"><span>Quando</span><input type="date" name="d" value="${today()}"></label>
+        <button class="btn primary wide" type="submit">Paguei</button>
+      </form>`
+    }
+    <h3 class="group">Compras<span>${U.plural(f.n, 'compra', 'compras')}</span></h3>
+    <ul class="txs">${rows}</ul>`,
+    {
+      cls: 'sheet-tall',
+      label: `Fatura ${name}`,
+      onMount: (el, close) => {
+        const form = $('[data-pay]', el);
+        if (form) {
+          const drawRest = () => {
+            const v = U.parseMoney(form.elements.v.value);
+            const wrap = $('[data-rest-wrap]', el);
+            wrap.hidden = !(v > 0 && f.total - v >= 100);
+            if (!wrap.hidden) $('[data-rest-txt]', el).textContent = restLabel(v);
+          };
+          form.elements.v.addEventListener('input', drawRest);
+          form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const v = U.parseMoney(form.elements.v.value);
+            if (v <= 0) return form.elements.v.focus();
+            const d = form.elements.d.value || today();
+            A.payFatura(cardId, fat, v, d, form.elements.rest.checked);
+            close();
+            rerender();
+            toast(`Fatura ${esc(name)} paga: ${money(v)}.`, { action: { label: 'Desfazer', fn: () => { A.unpayFatura(cardId, fat); rerender(); } } });
+          });
+        }
+        const un = $('[data-unpay]', el);
+        if (un)
+          un.addEventListener('click', () => {
+            const u = A.unpayFatura(cardId, fat);
+            close();
+            rerender();
+            toast(`Pagamento da fatura ${esc(name)} desmarcado.`, { action: { label: 'Desfazer', fn: () => { if (u) A.payFatura(cardId, fat, u.v, u.d, u.rest); rerender(); } } });
+          });
+        el.addEventListener('click', (e) => {
+          const tx = e.target.closest('[data-act="tx-open"]');
+          if (!tx) return;
+          e.stopPropagation();
+          close();
+          setTimeout(() => openTxEdit(tx.dataset.mk, tx.dataset.id), 150);
+        });
+      },
+    }
+  );
+}
+
 export function payBillQuick(lineId, mk) {
+  const fk = fatOf(lineId);
+  if (fk) {
+    // “Paguei” na fatura: o total, hoje
+    const f = M.faturaIndex(S()).find((x) => x.card === fk[0] && x.fat === fk[1]);
+    if (!f) return;
+    A.payFatura(fk[0], fk[1], f.total, today(), false);
+    vibrate(14);
+    rerender();
+    toast(`Fatura paga · <b>${m0(f.total)}</b>`, { action: { label: 'Desfazer', fn: () => { A.unpayFatura(fk[0], fk[1]); rerender(); } } });
+    return;
+  }
   const line = A.lineById(lineId);
   if (!line) return;
   const res = A.payBill(line, mk);
@@ -347,6 +479,13 @@ export function confirmGuessQuick(lineId, mk) {
 }
 
 export function unpayBill(lineId, mk) {
+  const fk = fatOf(lineId);
+  if (fk) {
+    const u = A.unpayFatura(fk[0], fk[1]);
+    rerender();
+    toast('Pagamento da fatura desmarcado.', { action: { label: 'Desfazer', fn: () => { if (u) A.payFatura(fk[0], fk[1], u.v, u.d, u.rest); rerender(); } } });
+    return;
+  }
   const c = M.monthCalc(S(), mk);
   const b = c.bills.find((x) => x.line.id === lineId);
   if (!b || !b.tx) return;
@@ -370,6 +509,8 @@ export function unpayBill(lineId, mk) {
 }
 
 export function openBill(lineId, mk) {
+  const fk = fatOf(lineId);
+  if (fk) return openFatura(fk[0], fk[1]);
   const line = A.lineById(lineId);
   if (!line) return;
   const c = M.monthCalc(S(), mk);
@@ -629,16 +770,17 @@ export function openCheckin() {
         let body = '';
         if (step === 0) {
           const dayNow = new Date().getDate();
-          const pend = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3))];
+          const fats = [...(c.lateFat || []), ...c.faturas.filter((f) => !f.paid && +f.fat.slice(8, 10) <= dayNow + 3)].map(fatItem);
+          const pend = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...fats, ...c.bills.filter((b) => !b.tx && (!b.line.day || b.line.day <= dayNow + 3))];
           body = pend.length
             ? `<p class="card-sub">Contas do plano que já venceram ou vencem nos próximos dias. Um toque marca.</p>${billsByFlowHTML(pend, mk, 'data-ck')}`
             : `<div class="empty ok"><p>${IC.check} Nenhuma conta pendente até aqui.</p></div>`;
           body += `<div class="row-btns stick"><button type="button" class="btn primary wide" data-next>Próximo</button></div>`;
         } else if (step === 1) {
           const wk = U.weekKey(today());
-          const weekTx = c.txs.filter((t) => t.d >= wk && t.k === 'despesa');
-          const prevMonthTx = mk !== U.mkOf(wk) ? M.txOf(st, U.mkOf(wk)).filter((t) => t.d >= wk && t.k === 'despesa') : [];
-          const all = weekTx.concat(prevMonthTx);
+          // gastos desta semana pela data da compra (a compra no cartão fica no vencimento da fatura, noutro mês)
+          const all = [];
+          for (const m of Object.keys(st.months)) for (const t of st.months[m].tx) if (t.k === 'despesa' && !t.rot && (t.buy || t.d) >= wk && (t.buy || t.d) <= today()) all.push(t);
           const cats = st.core.cats.filter((x) => ['mercado', 'comer', 'transporte', 'lazer', 'outros'].includes(x.id));
           body = `<p class="week-sum">Nesta semana: <b>${m0(U.sum(all, (t) => t.v))}</b> em ${U.plural(all.length, 'gasto lançado', 'gastos lançados')}.</p>
             <button type="button" class="imp-drop" data-ck-import><span class="imp-ic">📥</span><span><b>Importe o extrato ou a fatura</b><small>O jeito mais fácil: o app lança tudo e só pergunta as dúvidas</small></span></button>
@@ -954,7 +1096,7 @@ export function openCarry(mk) {
 }
 
 // =============== FECHAMENTO DO MÊS ===============
-const CLOSE_ORDER = ['cartao', 'rotativo', 'cheque', 'parcelado', 'reserva'];
+const CLOSE_ORDER = ['rotativo', 'cheque', 'parcelado', 'reserva'];
 
 /**
  * O mês mk (já fechado) terminou faltando dinheiro: como isso ficou no banco? Pode marcar mais de uma opção;
@@ -1259,6 +1401,7 @@ export function openSettings() {
       </div>
       <h3 class="group">Plano e método</h3>
       <div class="set-list">
+        <button type="button" class="set-row" data-s="cards"><span>💳</span><span>Cartões de crédito<small>Fechamento e vencimento: a compra conta quando a fatura é paga</small></span></button>
         <button type="button" class="set-row" data-s="cats"><span>🏷️</span><span>Categorias e atalhos<small>Atalhos de lançar, subcategorias e regras aprendidas</small></span></button>
         <button type="button" class="set-row" data-s="wizard"><span>🗺️</span><span>Refazer o assistente do plano<small>Renda, contas, verbas e gastos anuais</small></span></button>
         <button type="button" class="set-row" data-s="metodo"><span>📖</span><span>Sobre o método<small>Como o app aplica as ideias do Cerbasi</small></span></button>
@@ -1322,6 +1465,10 @@ export function openSettings() {
             setTimeout(() => openOnboarding({ redo: true }), 150);
           } else if (k === 'metodo') openMethod();
           else if (k === 'cats') openCategories();
+          else if (k === 'cards') {
+            close();
+            setTimeout(() => openCards(), 150);
+          }
           else if (k === 'importar') {
             close();
             setTimeout(() => openImport(), 150);
