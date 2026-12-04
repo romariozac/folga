@@ -274,7 +274,7 @@ function billsHTML(c) {
   const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...lateF, ...cur];
   const lateOpen = [...c.late.filter((x) => !x.guess), ...lateF];
   const months = (arr) => U.listPT([...new Set(arr.map((x) => U.monthName(x.mk)))]);
-  return `<section class="card ${reveal()}">
+  return `<section class="card ${reveal()}" id="contas">
     <div class="card-head"><h2>Contas do mês</h2><span class="pill">${done} de ${total}</span></div>
     ${lateOpen.length ? `<p class="card-sub">${U.plural(lateOpen.length, 'conta', 'contas')} de ${months(lateOpen)} ainda em aberto: ${lateOpen.length === 1 ? 'entra' : 'entram'} na sobra prevista até você marcar ou dizer que não vai pagar.</p>` : ''}
     ${billsByFlowHTML(list, c.mk, 'data-act', true)}
@@ -512,11 +512,66 @@ function doubleHTML(st, mk, cm) {
 }
 
 /**
+ * Mês atual: o que ficou em aberto dos meses anteriores (contas, receitas e faturas do cartão vencidas). Não está no
+ * previsto deste mês, que é só o plano dele, mas o Início já conta com isso: a linha diz quanto é, o que é e onde o
+ * mês deve fechar. As que parecem pagas (só pedem confirmação) ficam de fora, como no Início.
+ * Devolve null (nada em aberto) ou { ref, html(end, close) }: ref é como o aviso do gasto a mais se refere a elas;
+ * close = false quando é esse aviso que diz onde o mês fecha (ou quando não há plano: aí o Início mostra o saldo até
+ * agora, e não a sobra prevista).
+ */
+function lateOpenNote(st, c) {
+  const items = c.late.filter((x) => !x.guess).map((x) => ({ name: x.line.name, kind: x.line.kind, v: x.v, mk: x.mk }));
+  for (const f of c.lateFat || []) {
+    const card = M.cardById(st, f.card);
+    items.push({ name: `Fatura ${card ? card.name : 'do cartão'}`, kind: 'despesa', v: f.total, mk: f.fat.slice(0, 7) });
+  }
+  if (!items.length) return null;
+  const pay = items.filter((x) => x.kind !== 'receita');
+  const rec = items.filter((x) => x.kind === 'receita');
+  const mks = [...new Set(items.map((x) => x.mk))].sort();
+  const when = U.listPT(mks.map((m) => U.monthName(m)));
+  const now = U.monthName(c.mk);
+  // com uma só, o total já é o valor dela; com mais, cada uma com o seu (as três primeiras). De mais de um mês, o mês
+  // de cada uma (a mesma conta pode estar em aberto em outubro e em novembro)
+  const names = (arr) => {
+    const label = (x) => esc(x.name) + (mks.length > 1 ? ` de ${U.monthShort(x.mk)}` : '');
+    const shown = arr.slice(0, 3).map((x) => (arr.length > 1 ? `${label(x)} ${money(x.v)}` : label(x)));
+    return arr.length > 3 ? `${shown.join(', ')} e mais ${arr.length - 3}` : U.listPT(shown);
+  };
+  const one = items.length === 1;
+  let head;
+  let tail;
+  let ref;
+  if (!rec.length) {
+    head = `<b>${one ? 'Conta' : 'Contas'} de ${when} em aberto: ${money(-U.sum(pay, (x) => x.v))}</b> (${names(pay)})`;
+    tail = one ? 'Não está no previsto de ' + now + ', mas ainda vai sair' : 'Não estão no previsto de ' + now + ', mas ainda vão sair';
+    ref = one ? `a conta de ${when} em aberto` : `as contas de ${when} em aberto`;
+  } else if (!pay.length) {
+    head = `<b>${one ? 'Receita' : 'Receitas'} de ${when} que não ${one ? 'entrou' : 'entraram'}: ${money(U.sum(rec, (x) => x.v), { sign: true })}</b> (${names(rec)})`;
+    tail = one ? 'Não está no previsto de ' + now + ', mas ainda deve entrar' : 'Não estão no previsto de ' + now + ', mas ainda devem entrar';
+    ref = one ? `a receita de ${when} que não entrou` : `as receitas de ${when} que não entraram`;
+  } else {
+    head = `<b>Em aberto de ${when}: ${money(-U.sum(pay, (x) => x.v))} a pagar</b> (${names(pay)}) <b>e ${money(U.sum(rec, (x) => x.v), { sign: true })} a receber</b> (${names(rec)})`;
+    tail = 'Não estão no previsto de ' + now + ', mas ainda vão sair e entrar';
+    ref = `o que está em aberto de ${when}`;
+  }
+  const them = one ? 'ela' : rec.length && pay.length ? 'isso' : 'elas';
+  const kinds = [...new Set(items.map((x) => x.kind))].join(',');
+  return {
+    ref,
+    html: (end, close) => `<div class="over-note late-open" role="note">
+      <span class="flag-ic crit">!</span>
+      <p>${head}. ${tail}${close ? `: contando ${them}, o mês deve fechar em <b class="${end < 0 ? 'neg' : ''}">${money(end)}</b>, como no Início` : ''}. <button class="link small" data-act="late-go" data-k="${kinds}">${one ? 'Ver a conta' : 'Ver as contas'}</button></p>
+    </div>`,
+  };
+}
+
+/**
  * Aviso embaixo do previsto x realizado: quanto passou do planejado nas despesas e onde (o previsto não muda).
  * No mês atual, conta também o que ainda vai ser pago (a mesma conta das barras) e diz onde o mês deve fechar:
- * o mesmo número do Início.
+ * o mesmo número do Início (que também conta o que ficou em aberto dos meses anteriores: lateRef).
  */
-function overNoteHTML(st, c, carry, isCur) {
+function overNoteHTML(st, c, carry, isCur, lateRef = '') {
   if (!c.lines.length) return '';
   // os mesmos valores das barras, em reais inteiros (a soma bate com as partes mostradas)
   const overs = Object.values(c.byCat)
@@ -531,7 +586,7 @@ function overNoteHTML(st, c, carry, isCur) {
   const end = carry + c.saldoExp;
   return `<div class="over-note" role="note">
     <span class="flag-ic crit">!</span>
-    <p><b>${isCur ? `Este mês deve passar ${m0(total)} do planejado` : `Você passou ${m0(total)} do planejado`}</b> em ${where}.${isCur ? ` Contando isso, o mês deve fechar em <b class="${end < 0 ? 'neg' : ''}">${money(end)}</b>, como no Início.` : ''}</p>
+    <p><b>${isCur ? `Este mês deve passar ${m0(total)} do planejado` : `Você passou ${m0(total)} do planejado`}</b> em ${where}.${isCur ? ` Contando isso${lateRef ? ` e ${lateRef}` : ''}, o mês deve fechar em <b class="${end < 0 ? 'neg' : ''}">${money(end)}</b>, como no Início.` : ''}</p>
   </div>`;
 }
 
@@ -547,6 +602,9 @@ export function monthHTML() {
   // como no extrato do banco: o saldo do fim do mês anterior entra no começo deste
   const carry = M.carryIn(st, mk);
   const neg = (v) => (v < 0 ? 'neg' : '');
+  // mês atual: o que ficou em aberto dos meses anteriores e o gasto a mais; o último deles diz onde o mês fecha
+  const late = isCur ? lateOpenNote(st, c) : null;
+  const over = future ? '' : overNoteHTML(st, c, carry, isCur, late ? late.ref : '');
 
   const f = ctx.ui.txFilter;
   const cats = Object.values(c.byCat)
@@ -625,7 +683,8 @@ export function monthHTML() {
         <tbody>${GAP_ROW(3)}</tbody>
         <tfoot><tr><th>${opHTML('=')}Saldo final</th><td class="${neg(carry + c.saldoPrev)}">${mc(carry + c.saldoPrev)}</td><td class="${future ? '' : neg(carry + c.saldoReal)}"><b>${future ? '—' : mc(carry + c.saldoReal)}</b></td></tr></tfoot>
       </table>
-      ${future ? '' : overNoteHTML(st, c, carry, isCur)}
+      ${late ? late.html(carry + c.saldoExp, !over && st.core.plan.length > 0) : ''}
+      ${over}
       ${mk < cm ? closeLineHTML(st, mk) : ''}
     </section>
     <section class="card ${reveal()}">

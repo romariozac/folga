@@ -1201,7 +1201,8 @@ h3 {
 .tx-filter .btn {
   flex: none;
 }
-#lancamentos {
+#lancamentos,
+#contas {
   scroll-margin-top: calc(72px + var(--safe-t));
 }
 .empty {

@@ -143,6 +143,14 @@ document.addEventListener('click', (e) => {
       }
       break;
     }
+    case 'late-go': {
+      // aba Mês, “Ver as contas”: as que ficaram em aberto estão no Início, em Contas do mês (abre a parte delas)
+      for (const k of (d.k || 'despesa').split(',')) ctx.ui.openBills.add(k);
+      setTab('inicio');
+      const box = $('#contas');
+      if (box) box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      break;
+    }
     case 'tx-filter-clear':
       ctx.ui.txFilter = null;
       render();

@@ -61,7 +61,8 @@ async function scenario(name, { today = '2026-12-04', core = {}, months = {} }, 
       await page.evaluate((x) => (location.hash = x), hash);
       await page.waitForTimeout(350);
     },
-    importText: async (text, type) => {
+    /** Importa um texto colado. found/review: conferem a primeira tela e a revisão; keep: não fecha o aviso depois. */
+    importText: async (text, type, { found = null, review = null, keep = false } = {}) => {
       await h.go('importar');
       await page.click('[data-paste-open]');
       await page.fill('[data-paste-text]', text);
@@ -71,6 +72,7 @@ async function scenario(name, { today = '2026-12-04', core = {}, months = {} }, 
         await page.click(`[data-type] [data-v="${type}"]`);
         await page.waitForTimeout(200);
       }
+      if (found) await found();
       for (let i = 0; i < 8 && !(await page.locator('[data-commit]').count()); i++) {
         const q = page.locator('.imp [data-qcat]').first();
         if (await q.count()) {
@@ -84,8 +86,10 @@ async function scenario(name, { today = '2026-12-04', core = {}, months = {} }, 
           await page.waitForTimeout(200);
         }
       }
+      if (review) await review();
       await page.click('[data-commit]');
       await page.waitForTimeout(500);
+      if (keep) return;
       await page.keyboard.press('Escape').catch(() => {});
       await page.waitForTimeout(200);
     },
@@ -155,6 +159,49 @@ await scenario('cartão: o extrato importado antes da fatura guarda o pagamento;
   assert.equal((s.core.fatPend || []).length, 0);
 });
 
+const allTx = (s) => Object.entries(s.months).flatMap(([mk, b]) => b.tx.map((t) => ({ ...t, mk })));
+
+await scenario('fatura: a compra lançada à mão sem o 💳 passa para o cartão (sem lançar de novo); desfazer devolve como estava', {
+  core: { cards: [itau] },
+  months: { '2026-11': { tx: [{ id: 's', d: '2026-11-05', v: 300000, k: 'receita', c: 'salario', t: 1 }, { id: 'm', d: '2026-11-26', v: 10000, k: 'despesa', c: 'combustivel', n: 'Posto', t: 2 }] } },
+}, async ({ page, state, text, importText }) => {
+  const saldoNov = async () => {
+    const s = await state();
+    return allTx(s).filter((t) => t.mk === '2026-11').reduce((a, t) => a + (t.k === 'receita' ? t.v : -t.v), 0);
+  };
+  assert.equal(await saldoNov(), 290000);
+  await importText('FATURA ITAÚ Vencimento: 09/12/2026 Limite total 5.000,00\n25/11 POSTO SHELL 100,00\n28/11 IFOOD *IFOOD 45,90', 'cartao', {
+    keep: true,
+    found: async () => assert.match(await text('.conc-sum'), /1 lançamento que você já tinha feito: não entra de novo e passa para o cartão/),
+    review: async () => assert.match(await text('.imp-tocard'), /Uma compra lançada à mão sem o 💳 passa para o cartão Itaú: POSTO SHELL \(R\$ 100,00\)\. Ela conta quando a fatura for paga/),
+  });
+  let s = await state();
+  const m = allTx(s).find((t) => t.id === 'm');
+  assert.deepEqual([m.mk, m.d, m.buy, m.fat, m.card, m.c, m.n, m.v], ['2026-12', '2026-12-09', '2026-11-25', '2026-12-09', 'k', 'combustivel', 'Posto', 10000]);
+  assert.equal(allTx(s).filter((t) => t.card && t.fat === '2026-12-09').length, 2, 'a fatura do app tem as 2 compras, como a do banco');
+  assert.equal(allTx(s).filter((t) => /POSTO|Posto/.test(t.n || '')).length, 1, 'não lançou de novo');
+  assert.equal(await saldoNov(), 300000, 'novembro: o dinheiro não saiu da conta (é do cartão)');
+  assert.match(await text('.toast, [role="status"]'), /1 compra lançada à mão passou para o cartão/);
+  await page.click('text=Desfazer');
+  await page.waitForTimeout(400);
+  s = await state();
+  assert.deepEqual(allTx(s).map((t) => [t.id, t.mk, t.d, t.card || null]).sort(), [['m', '2026-11', '2026-11-26', null], ['s', '2026-11', '2026-11-05', null]]);
+});
+
+await scenario('fatura só com compras já lançadas à mão: o botão passa para o cartão e o pagamento guardado do extrato paga a fatura', {
+  core: { cards: [itau], fatPend: [{ id: 'p1', d: '2026-12-09', v: 10000, fp: 'x' }] },
+  months: { '2026-11': { tx: [{ id: 'm', d: '2026-11-25', v: 10000, k: 'despesa', c: 'combustivel', n: 'Posto', t: 1 }] } },
+}, async ({ state, text, importText }) => {
+  await importText('FATURA ITAÚ Vencimento: 09/12/2026 Limite total 5.000,00\n25/11 POSTO SHELL 100,00', 'cartao', {
+    review: async () => assert.equal(await text('[data-commit]'), 'Passar a compra para o cartão'),
+  });
+  const s = await state();
+  assert.deepEqual(s.core.fatPaid, { 'k@2026-12-09': { d: '2026-12-09', v: 10000 } });
+  assert.equal((s.core.fatPend || []).length, 0);
+  const m = allTx(s).find((t) => t.id === 'm');
+  assert.deepEqual([m.mk, m.d, m.card], ['2026-12', '2026-12-09', 'k']);
+});
+
 await scenario('aba Mês: categoria só com compra no cartão aparece nas barras; o grupo “No cartão” tem as compras', {
   core: { cards: [itau], plan: [{ id: 'mer', name: 'Mercado', kind: 'despesa', cat: 'mercado', amount: 50000, type: 'verba', rec: 'mensal', start: '2026-11' }] },
   months: { '2026-12': { tx: [cardTx('a', '2026-11-25', '2026-12-09', 10000, 'combustivel')] } },
@@ -164,6 +211,105 @@ await scenario('aba Mês: categoria só com compra no cartão aparece nas barras
   await page.click('[data-act="flow-toggle"][data-k="cartao"]');
   await page.waitForTimeout(200);
   assert.match(await text('.flow:has([data-k="cartao"])'), /No cartão \(fatura a pagar\).*25 nov.*fatura de 09\/12, a pagar/);
+});
+
+const planLine = (id, name, kind, cat, amount, day, extra = {}) => ({ id, name, kind, cat, amount, day, type: 'conta', rec: 'mensal', start: '2026-11', ...extra });
+const digits = (s) => s.replace(/[^\d−-]/g, '').replace('-', '−');
+
+await scenario('aba Mês: contas de novembro em aberto aparecem com o total e onde o mês fecha (o mesmo número do Início)', {
+  core: { plan: [planLine('sal', 'Salário', 'receita', 'salario', 400000, 5), planLine('casa', 'Prestação casa', 'despesa', 'aluguel', 73000, 24), planLine('cel', 'Celular', 'despesa', 'celular', 8000, 24)] },
+  months: { '2026-11': { tx: [{ id: 's', d: '2026-11-05', v: 400000, k: 'receita', c: 'salario', p: 'sal', t: 1 }] } },
+}, async ({ page, text, go }) => {
+  await go('inicio');
+  const hero = digits(await text('.month-card .hero'));
+  await go('mes');
+  const note = await text('.late-open');
+  assert.match(note, /Contas de novembro em aberto: −R\$ 810,00 \(Prestação casa R\$ 730,00 e Celular R\$ 80,00\)\. Não estão no previsto de dezembro, mas ainda vão sair: contando elas, o mês deve fechar em .+, como no Início\. Ver as contas/);
+  assert.equal(digits(await text('.late-open p b:last-of-type')), hero, 'o fechamento da linha é a sobra prevista do Início');
+  // o previsto da tabela continua sendo só o plano de dezembro
+  const prev = digits(await text('.pr-table tfoot td'));
+  assert.equal(+prev.replace('−', '-') - 81000, +hero.replace('−', '-'), 'previsto − R$ 810 = Início');
+  assert.equal(await page.locator('.over-note:not(.late-open)').count(), 0);
+  await page.click('[data-act="late-go"]');
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => location.hash), '#inicio');
+  const bills = await text('#contas');
+  assert.match(bills, /Prestação casa.*venceu em 24\/11/);
+  assert.match(bills, /Celular.*venceu em 24\/11/);
+  const top = await page.locator('#contas').evaluate((el) => el.getBoundingClientRect().top);
+  assert.ok(top >= 0 && top < 200, `Contas do mês à vista (top ${top})`);
+});
+
+await scenario('aba Mês: a pagar, a receber e fatura vencida em aberto; com gasto a mais, o aviso vermelho diz onde fecha contando os dois', {
+  core: {
+    cards: [itau],
+    plan: [planLine('adi', 'Adiantamento 13º', 'receita', 'salario', 35000, 20, { rec: 'unico' }), planLine('casa', 'Prestação casa', 'despesa', 'aluguel', 73000, 24), { id: 'mer', name: 'Mercado', kind: 'despesa', cat: 'mercado', amount: 50000, type: 'verba', rec: 'mensal', start: '2026-11' }],
+  },
+  months: {
+    '2026-11': { tx: [{ id: 's', d: '2026-11-05', v: 400000, k: 'receita', c: 'salario', t: 1 }, cardTx('a', '2026-10-20', '2026-11-09', 12000, 'combustivel')] },
+    '2026-12': { tx: [{ id: 'm', d: '2026-12-02', v: 70000, k: 'despesa', c: 'mercado', t: 2 }] },
+  },
+}, async ({ page, text, go }) => {
+  await go('inicio');
+  const hero = digits(await text('.month-card .hero'));
+  await go('mes');
+  const note = await text('.late-open');
+  assert.match(note, /Em aberto de novembro: −R\$ 850,00 a pagar \(Prestação casa R\$ 730,00 e Fatura Itaú R\$ 120,00\) e \+R\$ 350,00 a receber \(Adiantamento 13º\)\. Não estão no previsto de dezembro, mas ainda vão sair e entrar\. Ver as contas/);
+  assert.ok(!/contando/.test(note), 'quem diz onde fecha é o aviso do gasto a mais');
+  const over = await text('.over-note:not(.late-open)');
+  assert.match(over, /Contando isso e o que está em aberto de novembro, o mês deve fechar em .+, como no Início\./);
+  assert.equal(digits(await text('.over-note:not(.late-open) p b:last-of-type')), hero);
+  await page.click('[data-act="late-go"]');
+  await page.waitForTimeout(500);
+  const bills = await text('#contas');
+  assert.match(bills, /Adiantamento 13º.*não entrou em 20\/11/);
+  assert.match(bills, /Fatura Itaú/);
+});
+
+await scenario('aba Mês: a mesma conta em aberto em outubro e novembro aparece com o mês de cada uma', {
+  core: { settings: { createdAt: '2026-10-01' }, plan: [planLine('cel', 'Celular', 'despesa', 'celular', 8000, 24, { start: '2026-10' })] },
+}, async ({ text, go }) => {
+  await go('mes');
+  assert.match(await text('.late-open'), /Contas de outubro e novembro em aberto: −R\$ 160,00 \(Celular de out R\$ 80,00 e Celular de nov R\$ 80,00\)/);
+});
+
+await scenario('aba Mês: sem plano, a fatura vencida aparece, mas sem “como no Início” (lá é o saldo até agora)', {
+  core: { cards: [itau] },
+  months: { '2026-11': { tx: [{ id: 's', d: '2026-11-05', v: 300000, k: 'receita', c: 'salario', t: 1 }, cardTx('a', '2026-10-20', '2026-11-09', 12000, 'combustivel')] } },
+}, async ({ text, go }) => {
+  await go('mes');
+  const note = await text('.late-open');
+  assert.match(note, /^! Conta de novembro em aberto: −R\$ 120,00 \(Fatura Itaú\)\. Não está no previsto de dezembro, mas ainda vai sair\. Ver a conta$/);
+});
+
+await scenario('aba Mês: a linha é só do mês atual e some quando a conta é paga (o pagamento entra em dezembro)', {
+  core: { plan: [planLine('casa', 'Prestação casa', 'despesa', 'aluguel', 73000, 24)] },
+}, async ({ page, text, go, state }) => {
+  await go('mes');
+  assert.match(await text('.late-open'), /Conta de novembro em aberto: −R\$ 730,00 \(Prestação casa\)\. Não está no previsto de dezembro, mas ainda vai sair: contando ela,.*Ver a conta/);
+  await page.click('[data-act="mk-prev"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.late-open').count(), 0, 'novembro (mês passado) não tem a linha');
+  await page.click('[data-act="mk-next"]');
+  await page.click('[data-act="mk-next"]');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.late-open').count(), 0, 'janeiro (mês futuro) não tem a linha');
+  await page.click('[data-act="mk-prev"]');
+  await page.waitForTimeout(300);
+  await page.click('[data-act="late-go"]');
+  await page.waitForTimeout(500);
+  await page.click('#contas .bill:has-text("Prestação casa") [data-act="bill-pay"]');
+  await page.waitForTimeout(500);
+  const sheet = page.locator('.sheet-wrap:last-child button[type="submit"]');
+  if (await sheet.count()) {
+    await sheet.click();
+    await page.waitForTimeout(400);
+  }
+  const t = Object.entries((await state()).months).flatMap(([mk, b]) => b.tx.map((x) => ({ ...x, mk })));
+  assert.deepEqual(t.map((x) => [x.mk, x.p, x.pm, x.v]), [['2026-12', 'casa', '2026-11', 73000]]);
+  await go('mes');
+  assert.equal(await page.locator('.late-open').count(), 0, 'paga, a linha some');
+  assert.match(await text(".pr-table"), /Despesas 730,00 730,00/, "dezembro: a de novembro paga agora no realizado; a de dezembro no previsto");
 });
 
 await scenario('exportar lançamentos: compra no cartão não paga vale 0 no saldo e mostra a fatura', {
