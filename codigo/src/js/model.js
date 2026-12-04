@@ -156,6 +156,9 @@ export function defaultCore() {
     autoSkip: {}, // contas automáticas desmarcadas: { 'linhaId@YYYY-MM': 1 }
     lateSkip: {}, // contas vencidas de meses anteriores que a pessoa disse que não vai pagar ou receber: { 'linhaId@YYYY-MM': 1 }
     closes: {}, // fechamento do mês: como foi coberto o que faltou (ver CLOSE_HOW)
+    // pagamentos de fatura vistos no extrato antes de a fatura estar no app: [{ id, d, v, fp }] (a fatura importada
+    // depois fica paga com eles)
+    fatPend: [],
     // cartões de crédito: [{ id, name, close (dia do fechamento), due (dia do vencimento) }]
     cards: [],
     // faturas pagas: { 'cartão@AAAA-MM-DD (vencimento)': { d (dia do pagamento), v (quanto foi pago) } }
@@ -720,7 +723,9 @@ export function carryIn(S, mk) {
   for (const m of Object.keys(S.months)) if (m < mk && m <= cm) bal += realOf(S, m);
   if (mk > cm) {
     bal += monthCalc(S, cm).saldoExp - realOf(S, cm);
-    for (let m = addMonths(cm, 1); m < mk; m = addMonths(m, 1)) bal += monthCalc(S, m).saldoPrev;
+    // meses seguintes pelo esperado: o plano, mais o que já se sabe deles (compras no cartão que vencem lá, contas pagas
+    // adiantado). Sem nada lançado, é o próprio plano
+    for (let m = addMonths(cm, 1); m < mk; m = addMonths(m, 1)) bal += monthCalc(S, m).saldoExp;
   }
   return bal;
 }
@@ -767,8 +772,9 @@ export function closeOpen(S, mk) {
 /**
  * Projeção mês a mês (o coração da planilha do Cerbasi: tudo que vai entrar e sair).
  * real: parte de onde a pessoa está, como a aba Mês e o Início: o acumulado começa no saldo que veio do mês
- * anterior e o mês atual conta o que já passou do planejado (realizado ou previsto, o que for maior). Assim o
- * acumulado de um mês é o saldo final dele na aba Mês, e o de um mês é o saldo anterior (start) do seguinte.
+ * anterior; o mês atual conta o que já passou do planejado (realizado ou previsto, o que for maior) e os seguintes, o
+ * plano mais o que já se sabe deles (compras no cartão que vencem lá, contas pagas adiantado). Assim o acumulado de um
+ * mês é o saldo anterior (start) do seguinte.
  */
 export function projection(S, fromMk, n = 12, { real = false } = {}) {
   const rows = [];
@@ -783,7 +789,7 @@ export function projection(S, fromMk, n = 12, { real = false } = {}) {
       r[l.kind] += amountIn(l, mk, out);
       if (l.rec !== 'mensal' && l.kind === 'despesa') r.extras.push(l);
     }
-    if (real && mk === cm) Object.assign(r, monthCalc(S, mk).exp);
+    if (real && mk >= cm) Object.assign(r, monthCalc(S, mk).exp);
     r.saldo = r.receita - r.despesa - r.invest;
     acc += r.saldo;
     r.acc = acc;

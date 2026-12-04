@@ -679,12 +679,17 @@ export function planilhaCSV(fromMk) {
 export function lancamentosCSV() {
   const st = S();
   // “No saldo”: o efeito de cada lançamento no saldo (entra +, sai −; estorno e resgate com o sinal certo), para a soma
-  // da coluna na planilha bater com o saldo do app. “Mês”: o mês em que ele conta (regime de caixa: o da data);
-  // “Conta de”: o mês da conta do plano que ele pagou, quando é outro (paga adiantado ou com atraso)
-  const rows = [['Data', 'Mês', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'No saldo', 'Conta de', 'Aproximado']];
+  // da coluna na planilha bater com o saldo do app; compra no cartão de fatura ainda não paga ainda não saiu (0). “Mês”:
+  // o mês em que ele conta (regime de caixa: o da data). “Conta de”: o mês da conta do plano que ele pagou, quando é
+  // outro. “Cartão”: o cartão, o dia da compra e a fatura
+  const dmy = (d) => d.split('-').reverse().join('/');
+  const rows = [['Data', 'Mês', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'No saldo', 'Conta de', 'Cartão', 'Aproximado']];
   for (const mk of Object.keys(st.months).sort()) {
     for (const t of st.months[mk].tx.slice().sort((a, b) => a.d.localeCompare(b.d))) {
-      rows.push([t.d.split('-').reverse().join('/'), U.monthShortYear(mk), M.KIND_LABEL[t.k], M.catPath(st, t.c), t.n || '', csvNum(t.v), csvNum(t.k === 'receita' ? t.v : -t.v), t.pm ? U.monthShortYear(t.pm) : '', t.ap ? 'sim' : '']);
+      const cash = M.cashed(st, t);
+      const card = t.card ? M.cardById(st, t.card) : null;
+      const cardTxt = t.card ? `${card ? card.name : 'cartão'}${t.buy ? ` · compra em ${dmy(t.buy)}` : ''} · fatura de ${dmy(t.fat)}${cash ? ' (paga)' : ' (a pagar)'}` : '';
+      rows.push([dmy(t.d), U.monthShortYear(mk), M.KIND_LABEL[t.k], M.catPath(st, t.c), t.n || '', csvNum(t.v), csvNum(!cash ? 0 : t.k === 'receita' ? t.v : -t.v), t.pm ? U.monthShortYear(t.pm) : '', cardTxt, t.ap ? 'sim' : '']);
     }
   }
   return toCSV(rows);
@@ -1133,17 +1138,37 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
   // extrato da conta: o pagamento da fatura (que não conta como gasto, porque as compras já estão lançadas) confirma a
   // fatura do cartão que vence perto daquele dia: as compras dela passam a ter saído no dia do pagamento
   const fatsPaid = [];
+  const pendAdded = [];
+  const pendUsed = [];
+  const near = (a, b) => Math.abs(U.daysBetween(a, b)) <= 7;
   if (!card)
     for (const it of items) {
       if (it.status !== 'ignore' || !/^Pagamento da fatura do cartão/.test(it.reason || '')) continue;
       const f = M.faturaIndex(st)
-        .filter((x) => !x.paid && Math.abs(U.daysBetween(x.fat, it.date)) <= 7)
+        .filter((x) => !x.paid && near(x.fat, it.date))
         .sort((a, b) => Math.abs(U.daysBetween(a.fat, it.date)) - Math.abs(U.daysBetween(b.fat, it.date)))[0];
-      if (!f) continue;
-      payFatura(f.card, f.fat, it.amount, it.date, true);
-      fatsPaid.push({ card: f.card, fat: f.fat });
+      if (f) {
+        payFatura(f.card, f.fat, it.amount, it.date, true);
+        fatsPaid.push({ card: f.card, fat: f.fat });
+      } else if (!(st.core.fatPend || []).some((p) => p.fp === it.fp)) {
+        // a fatura ainda não está no app: guarda o pagamento para quando ela for importada
+        const p = { id: U.uid() + 'f' + pendAdded.length, d: it.date, v: it.amount, fp: it.fp };
+        (st.core.fatPend ||= []).push(p);
+        pendAdded.push(p.id);
+      }
       keys.add('core');
     }
+  // fatura importada: se o extrato já tinha mostrado o pagamento dela, ela fica paga com ele
+  if (card && count && !M.fatPaidRec(st, card.id, card.due)) {
+    const p = (st.core.fatPend || []).filter((x) => near(x.d, card.due)).sort((a, b) => Math.abs(U.daysBetween(a.d, card.due)) - Math.abs(U.daysBetween(b.d, card.due)))[0];
+    if (p) {
+      st.core.fatPend = st.core.fatPend.filter((x) => x !== p);
+      pendUsed.push(p);
+      payFatura(card.id, card.due, p.v, p.d, true);
+      fatsPaid.push({ card: card.id, fat: card.due });
+      keys.add('core');
+    }
+  }
   for (const r of learn) {
     prevRules.push([r.key, st.core.rules[r.key]]);
     st.core.rules[r.key] = r.cat;
@@ -1166,7 +1191,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     for (const m of new Set([...keys].filter((k) => k.startsWith('m-')).map((k) => k.slice(2)).concat(items.filter((it) => it.status === 'add' && it.p && it.billMk).map((it) => it.billMk)))) checkAllBills(m, events);
   }
   store.save([...keys]);
-  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, fatsPaid } };
+  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, fatsPaid, pendAdded, pendUsed } };
 }
 
 /** Desfaz uma importação: tira os lançamentos que ela criou, devolve os acertos trocados e as regras e o XP. */
@@ -1175,6 +1200,8 @@ export function undoImport(res) {
   const u = res.undo;
   const keys = new Set(['core']);
   for (const f of u.fatsPaid || []) unpayFatura(f.card, f.fat);
+  if (u.pendAdded && u.pendAdded.length) st.core.fatPend = (st.core.fatPend || []).filter((p) => !u.pendAdded.includes(p.id));
+  if (u.pendUsed && u.pendUsed.length) st.core.fatPend = [...(st.core.fatPend || []), ...u.pendUsed];
   for (const { mk, id } of u.added) {
     const b = st.months[mk];
     if (!b) continue;

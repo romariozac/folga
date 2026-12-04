@@ -4855,3 +4855,17 @@ details.tech code {
 .imp-card-name {
   font-weight: 650;
 }
+/* lançar: compra no cartão (verde quando ligado) */
+.cc-chip {
+  border: 0;
+  font: inherit;
+  font-size: 18px;
+  color: var(--ink-2);
+}
+.cc-chip.on {
+  background: var(--lime);
+  color: var(--on-lime);
+}
+.cc-chip[hidden] {
+  display: none;
+}
