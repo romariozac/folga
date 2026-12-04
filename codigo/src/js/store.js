@@ -1,6 +1,7 @@
 // Persistência: localStorage sempre (rápido, offline) e, quando o app roda como artefato
 // do Claude, sincroniza com o banco privado do usuário (data/users/<id>/...).
-// Documentos: "core" (plano, ajustes, jogo) e "m-YYYY-MM" (lançamentos do mês).
+// Documentos: "core" (planejamento, cartões, categorias, ajustes) e "m-YYYY-MM" (lançamentos do mês). O que versões
+// antigas guardavam e o app não usa mais (metas, conquistas…) continua no core, intocado.
 import { emptyState, defaultCore, migrateCore } from './model.js';
 import { sleep } from './util.js';
 
@@ -13,7 +14,6 @@ export function normalize(raw) {
   const core = Object.assign(base.core, clone(src.core || {}));
   const d = defaultCore();
   core.settings = Object.assign(d.settings, core.settings || {});
-  core.game = Object.assign(d.game, core.game || {});
   if (!Array.isArray(core.cats)) core.cats = d.cats;
   if (!Array.isArray(core.plan)) core.plan = [];
   const migrated = migrateCore(core);
