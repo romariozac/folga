@@ -146,8 +146,10 @@ Botão **+** → ícone ⬇︎, ou *Ajustes › Importar extrato ou fatura*.
 - Estornos da fatura abatem o gasto da categoria.
 - **Confere sozinho:** quando a fatura traz o total (ex.: “Total dos lançamentos atuais” no Itaú), o app compara com a
   soma lida e avisa se não bater.
-- **Parcelas:** a fatura mostra a data da compra original; o app lança a parcela no mês da fatura e ignora a seção
-  “próximas faturas”.
+- **Fatura do cartão:** as compras entram no **vencimento** da fatura (lido no PDF ou no texto, ou calculado pelo cartão
+  cadastrado; dá para mudar na primeira tela), com a data da compra junto. Veja *Cartão de crédito*, abaixo.
+- **Parcelas:** a fatura mostra a data da compra original; o app lança a parcela na fatura em que ela vem e ignora a
+  seção “próximas faturas”.
 - **Categoria do banco:** quando a fatura imprime a categoria embaixo da compra (supermercado, restaurante, saúde…),
   ela vira pista para categorizar.
 - **Prints, lidos no próprio celular (no app instalado):** escolha até 12 prints da fatura ou do extrato. A leitura
@@ -213,6 +215,27 @@ do mês dela: a lista mostra *conta de novembro* e a conta aparece paga (*Pago �
 já fechou não muda depois. Lançamentos de versões antigas que ficavam no mês da conta passam sozinhos para o mês da data
 quando o app abre.
 
+
+## Cartão de crédito (também em regime de caixa)
+
+A compra no cartão conta **quando a fatura é paga**, como no extrato do banco: o saldo do app é sempre o saldo do banco.
+
+- **Cadastre o cartão** em *Ajustes › Cartões de crédito*: nome, **dia do fechamento** e **dia do vencimento** (dá para ter
+  mais de um). Compras a partir do dia do fechamento vão para a fatura seguinte: com fechamento no dia 2 e vencimento no
+  dia 9, uma compra de 25/11 entra na fatura que vence em 09/12 e conta em dezembro, no dia 9.
+- **Cada compra** mostra a data dela e a fatura: *Combustível · 25 nov · cartão Itaú · fatura de 09/12, a pagar*. Lançada
+  à mão, toque no **💳** ao lado da data (com mais de um cartão, cada toque passa para o próximo); em *Editar lançamento*,
+  o campo *Pagamento* troca entre débito e cartão.
+- **A fatura é uma conta** em *Contas do mês › A pagar* (*Fatura Itaú · vence dia 9 · 3 compras · R$ 166*). Enquanto não é
+  paga, as compras ficam fora do realizado (na aba Mês, no grupo *No cartão (fatura a pagar)*), mas entram na sobra
+  prevista e nas barras das categorias (*no cartão R$ …*). Tocando, aparecem as compras e **Paguei**, com o valor e o dia.
+- **Pagou só parte:** o que faltou vai para a fatura seguinte (*Resto da fatura de dez (rotativo)*), com o aviso de que no
+  banco isso entra no rotativo, com juros.
+- **O extrato confirma sozinho:** ao importar o extrato com o *PAGAMENTO FATURA*, a fatura que vence perto daquele dia
+  fica paga, com o valor e a data do extrato (o pagamento não conta de novo como gasto).
+- **Fatura vencida e não paga** continua em *A pagar*, como as outras contas em aberto, até ser paga.
+- **A próxima fatura** (ainda aberta) aparece embaixo das contas: *Fatura Itaú que vence em 09/01 · R$ 850 até agora*.
+
 ## Conta que não foi paga (ou não entrou) no mês
 
 Uma conta do plano só conta como paga quando é marcada (**Paguei**/**Recebi**), quando vem do extrato ligada a ela
@@ -247,15 +270,14 @@ extrato do mês). Pode marcar mais de uma opção; com mais de uma, cada uma lev
 
 | Opção | O que o app faz |
 |---|---|
-| 💳 **Gastei no cartão** (vai na fatura do mês seguinte) | Nada a lançar: as compras já contam no mês em que você comprou. O mês seguinte começa com o saldo anterior negativo, com a legenda *No cartão: entra na fatura de dezembro*. Sem juros, se pagar a fatura inteira. |
 | 🧾 **Paguei só parte da fatura** (rotativo) | O saldo anterior negativo fica, com a legenda *no rotativo do cartão*, e o plano do mês seguinte ganha os juros estimados (15% ao mês; o valor certo entra ao importar a fatura). |
 | 🏦 **Cheque especial** | Igual, com juros estimados de até 8% ao mês (o valor certo entra ao importar o extrato). |
 | 📄 **Parcelei ou peguei empréstimo** | Lança uma entrada no mês que faltou (o banco cobriu) e cria as parcelas no plano, com o total de juros. O mês seguinte começa do zero. |
 | 🐷 **Usei a reserva** | Lança o resgate da reserva (a reserva diminui) e, se quiser, um item para repor aos poucos, que repõe exatamente o que saiu (R$ 1.000 a R$ 300 por mês: 3 × R$ 300 e 1 × R$ 100). O mês seguinte começa do zero. No primeiro mês no app, a tela lembra de informar o saldo que já havia na conta (o que “faltou” pode ser só isso). |
 
 A dívida aparece **uma vez só**: como saldo negativo, como juros ou como parcelas. Se depois da resposta entrar mais
-coisa no mês (a fatura importada mais tarde, por exemplo), *Gastei no cartão* sozinho vale para o valor que for; nas
-outras respostas, o app pergunta só a diferença. Na aba **Mês** do mês fechado, a linha *Faltaram R$ … : …* mostra a
+coisa no mês, o app pergunta só a diferença. Compras no cartão não fazem o mês faltar: elas só contam quando a fatura é
+paga (veja *Cartão de crédito*); a antiga resposta *Gastei no cartão* saiu. Na aba **Mês** do mês fechado, a linha *Faltaram R$ … : …* mostra a
 resposta, com **alterar** (trocar ou apagar a resposta tira o que ela tinha lançado; **Desfazer** volta).
 
 ## Como o app aplica o método Cerbasi

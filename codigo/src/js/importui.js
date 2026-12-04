@@ -7,6 +7,7 @@ import * as IM from './importer.js';
 import { readPrints } from './ocr.js';
 import { IC, $, openSheet, sheetHead, vibrate, toast } from './ui.js';
 import { catBrowserHTML, createFromSearch, pickCategory } from './catui.js';
+import { openCardEditor } from './cardsui.js';
 
 const S = () => ctx.S;
 const { esc, money } = U;
@@ -70,6 +71,8 @@ export function openImport() {
     nudge: null, // conciliação: item que ainda falta responder (destacado)
     qplan: [], // pergunta: itens do plano oferecidos (na ordem dos botões)
     peek: null, // resumo: lista aberta embaixo dos quadros ('add', 'ask' ou 'ign')
+    cardId: null, // fatura do cartão: de qual cartão
+    due: null, // fatura do cartão: o vencimento (as compras contam nesse dia, quando o dinheiro sai)
   };
 
   openSheet('<div class="imp"></div>', {
@@ -78,6 +81,28 @@ export function openImport() {
     onMount: (el, close) => {
       const box = $('.imp', el);
       const sheet = () => box.closest('.sheet');
+
+      // fatura do cartão: o cartão (o primeiro, se houver um só) e o vencimento (o do texto ou o calculado pelo cartão)
+      const cardOf = () => M.cardById(S(), st.cardId) || (S().core.cards || [])[0] || null;
+      const setCard = (keepDue = false) => {
+        const c = cardOf();
+        st.cardId = c ? c.id : null;
+        if (keepDue && st.due) return;
+        if (st.parsed && st.parsed.due) st.due = st.parsed.due;
+        else if (c) {
+          const dates = st.items.filter((i) => !i.parc && i.status !== 'ignore').map((i) => i.date).sort();
+          st.due = M.dueFor(c, dates.pop() || U.isoDate());
+        } else st.due = null;
+      };
+      const cardBlockHTML = () => {
+        if (st.type !== 'cartao') return '';
+        const cards = S().core.cards || [];
+        if (!cards.length)
+          return `<div class="warn-box imp-card"><span class="flag-ic crit">!</span><div>Para as compras entrarem no vencimento da fatura (quando o dinheiro sai da conta), cadastre o cartão. <button type="button" class="link" data-card-new>Cadastrar o cartão</button></div></div>`;
+        return `<div class="field imp-card"><span>Cartão e vencimento da fatura</span>
+          <div class="two">${cards.length > 1 ? `<select data-card aria-label="Cartão">${cards.map((c) => `<option value="${c.id}" ${c.id === st.cardId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : `<span class="imp-card-name">💳 ${esc(cards[0].name)}</span>`}<input type="date" data-due value="${st.due || ''}" aria-label="Vencimento da fatura"></div>
+          <small class="help">As compras contam no vencimento${st.parsed && st.parsed.due ? ' (lido na fatura)' : ''}: é quando o dinheiro sai da conta. A data da compra fica junto.</small></div>`;
+      };
 
       const regroup = () => {
         const groups = new Map();
@@ -160,6 +185,7 @@ export function openImport() {
             st.type = parsed.type || 'conta';
             st.flip = false;
             rebuild();
+            setCard();
             st.step = 'found';
           }
         } catch (err) {
@@ -216,6 +242,7 @@ export function openImport() {
           <div class="field"><span>Isto é</span><div class="seg full" data-type>
             <button type="button" data-v="conta" class="${st.type === 'conta' ? 'on' : ''}">Extrato da conta</button>
             <button type="button" data-v="cartao" class="${st.type === 'cartao' ? 'on' : ''}">Fatura do cartão</button></div></div>
+          ${cardBlockHTML()}
           <ul class="imp-stats">
             ${statHTML('add', c.add, 'categorizados sozinhos')}
             ${statHTML('ask', st.questions.length, `${st.questions.length === 1 ? 'pergunta' : 'perguntas'} para você`, c.ask > 0)}
@@ -635,7 +662,10 @@ export function openImport() {
         const showN = st.open.add ? add.length : Math.min(add.length, 8);
         const wrong = wrongOf();
         const drop = st.dropWrong ? wrong.length : 0;
-        return `${sheetHead('Tudo pronto para lançar', `${st.parsed.bank ? st.parsed.bank + ' · ' : ''}${st.source} · ${TYPE_LABEL[st.type]}`)}
+        const noCard = st.type === 'cartao' && (!cardOf() || !st.due);
+        const dueTxt = st.type === 'cartao' && cardOf() && st.due ? ` · ${esc(cardOf().name)}, vence ${st.due.slice(8, 10)}/${st.due.slice(5, 7)}` : '';
+        return `${sheetHead('Tudo pronto para lançar', `${st.parsed.bank ? st.parsed.bank + ' · ' : ''}${st.source} · ${TYPE_LABEL[st.type]}${dueTxt}`)}
+          ${noCard ? cardBlockHTML() || '<div class="warn-box"><span class="flag-ic crit">!</span><div>Informe o vencimento da fatura na tela anterior.</div></div>' : ''}
           <div class="totals imp-totals">
             <div><span>Gastos</span><b>${m0(gastos)}</b></div>
             <div><span>Receitas</span><b>${m0(receitas)}</b></div>
@@ -660,7 +690,7 @@ export function openImport() {
           ${ign.length ? `<h3 class="group">Ignorados<span>${ign.length}</span></h3>${st.open.ign ? `<ul class="txs">${ign.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="ign">Ver por quê</button>`}` : ''}
           ${dup.length ? `<h3 class="group">Já lançados antes<span>${dup.length}</span></h3>${st.open.dup ? `<ul class="txs">${dup.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="dup">Ver quais</button>`}` : ''}
           <p class="help">Entradas e saídas vieram trocadas? <button type="button" class="link" data-flip>Inverter</button></p>
-          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${add.length || drop ? '' : 'disabled'}>${add.length || !drop ? `Lançar ${U.plural(add.length, 'item', 'itens')} · +30 XP` : `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}`}</button></div>`;
+          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${(add.length || drop) && !noCard ? '' : 'disabled'}>${add.length || !drop ? `Lançar ${U.plural(add.length, 'item', 'itens')} · +30 XP` : `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}`}</button></div>`;
       };
 
       const draw = (keepScroll = false) => {
@@ -704,6 +734,17 @@ export function openImport() {
       };
 
       el.addEventListener('change', (e) => {
+        // fatura do cartão: outro cartão (o vencimento é recalculado) ou outro vencimento
+        if (e.target.matches('[data-card]')) {
+          st.cardId = e.target.value;
+          setCard();
+          draw(true);
+          return;
+        }
+        if (e.target.matches('[data-due]')) {
+          st.due = e.target.value || null;
+          return;
+        }
         if (e.target.matches('[data-file]') && e.target.files[0]) {
           const f = e.target.files[0];
           load(() => IM.readStatement(f));
@@ -792,7 +833,16 @@ export function openImport() {
         if (ty) {
           st.type = ty.dataset.v;
           rebuild();
+          setCard(true);
           draw();
+          return;
+        }
+        if (t('[data-card-new]')) {
+          openCardEditor(null, (c) => {
+            st.cardId = c.id;
+            setCard();
+            draw(true);
+          });
           return;
         }
         const lk = t('[data-link]');
@@ -940,7 +990,8 @@ export function openImport() {
         if (t('[data-commit]')) {
           const learn = [...st.learned].map(([key, cat]) => ({ key, cat }));
           const dropWrong = st.dropWrong ? wrongOf().map(({ it }) => it.wrong) : [];
-          const res = A.commitImport(st.items, { replaceAcertos: st.replace ? st.acertos : null, learn, dropWrong });
+          const cc = st.type === 'cartao' && cardOf() && st.due ? { id: cardOf().id, due: st.due } : null;
+          const res = A.commitImport(st.items, { replaceAcertos: st.replace ? st.acertos : null, learn, dropWrong, card: cc });
           close();
           ctx.render();
           const dropTxt = res.dropped ? `${res.dropped === 1 ? 'Apagada 1 compra negada' : `Apagadas ${res.dropped} compras negadas`} que tinham entrado antes.` : '';

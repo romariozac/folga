@@ -41,7 +41,7 @@ function catOver(b, ahead) {
   const end = ahead ? b.exp : b.real;
   if (end - b.prev < 100) return 0;
   const left = ahead ? Math.max(0, b.verba - b.free) : 0;
-  const v = r0(b.real) + (ahead ? r0(b.open) + (left >= 100 ? r0(left) : 0) : 0) - r0(b.prev);
+  const v = r0(b.real) + (ahead ? r0(b.open) + r0(b.card || 0) + (left >= 100 ? r0(left) : 0) : 0) - r0(b.prev);
   return Math.max(100, v);
 }
 
@@ -180,7 +180,8 @@ export function billRowHTML({ line, tx, mk: own, guess }, mk, attr = 'data-act')
   const gv = g ? U.sum(g, (t) => t.v) : 0;
   const gTxt = g ? `<span class="due guess">${mk < curMk() ? `${U.monthShort(mk)} · ` : ''}${line.kind === 'receita' ? 'parece recebida' : 'parece paga'}: ${esc(g[0].n || M.catById(S(), g[0].c).name)}${g.length > 1 ? ` e mais ${g.length - 1}` : ''}, ${U.dayLabel(g[0].d).toLowerCase()} · confirme</span>` : '';
   const paidWhen = tx ? (tx.pm ? ` (em ${U.monthName(U.mkOf(tx.d))})` : '') : '';
-  const sub = tx ? `${tx.auto ? 'Automático' : tx.im ? 'Do extrato' : doneVerb} · ${U.dayLabel(tx.d).toLowerCase()}${paidWhen}` : g ? gTxt : dueText(line, mk, line.kind) + (line.auto ? ' · automático' : '');
+  const nTxt = line.fatN != null ? ` · ${U.plural(line.fatN, 'compra', 'compras')}` : '';
+  const sub = (tx ? `${tx.auto ? 'Automático' : tx.im ? 'Do extrato' : doneVerb} · ${U.dayLabel(tx.d).toLowerCase()}${paidWhen}` : g ? gTxt : dueText(line, mk, line.kind) + (line.auto ? ' · automático' : '')) + nTxt;
   const a = (act) => `${attr}="${act}" data-line="${line.id}" data-mk="${mk}"`;
   const tick = tx
     ? `<button class="tick on" ${a('bill-undo')} aria-label="Desmarcar ${esc(line.name)}">${IC.check}</button>`
@@ -246,16 +247,38 @@ export function billsByFlowHTML(list, mk, attr = 'data-act', fold = false) {
   }).join('');
 }
 
+/** A fatura do cartão como uma conta em “A pagar”: o total das compras dela, paga quando você marca (ou o extrato mostra). */
+export function fatItem(f) {
+  const card = M.cardById(S(), f.card);
+  const line = { id: `fat:${f.key}`, name: `Fatura ${card ? card.name : 'do cartão'}`, kind: 'despesa', cat: 'cartao', amount: f.total, day: +f.fat.slice(8, 10), fatN: f.n };
+  return { line, tx: f.paid ? { v: f.paid.v, d: f.paid.d } : null, mk: f.fat.slice(0, 7), fat: f };
+}
+
+/** A fatura que ainda está aberta (vence depois deste mês): quanto já foi comprado nela. */
+function nextFatHTML(st, cm) {
+  const f = M.faturaIndex(st).find((x) => !x.paid && x.fat.slice(0, 7) > cm);
+  if (!f) return '';
+  const card = M.cardById(st, f.card);
+  return `<button type="button" class="fat-next" data-act="fat-open" data-key="${esc(f.key)}"><span class="emo">💳</span><span class="fat-next-txt">Fatura ${esc(card ? card.name : 'do cartão')} que vence em ${f.fat.slice(8, 10)}/${f.fat.slice(5, 7)}<small>${U.plural(f.n, 'compra', 'compras')} até agora · conta quando for paga</small></span><b>${m0(f.total)}</b></button>`;
+}
+
 function billsHTML(c) {
-  const done = c.bills.filter((b) => b.tx).length;
+  const st = S();
+  // faturas do cartão deste mês (e as vencidas de antes, ainda não pagas) entram como contas
+  const fats = c.faturas.map(fatItem);
+  const lateF = (c.lateFat || []).map(fatItem);
+  const done = c.bills.filter((b) => b.tx).length + fats.filter((b) => b.tx).length;
+  const total = c.bills.length + fats.length;
   // as que ficaram em aberto nos meses anteriores vêm primeiro, junto com as deste mês
-  const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...c.bills];
-  const lateOpen = c.late.filter((x) => !x.guess);
+  const cur = [...c.bills, ...fats].sort((a, b) => !!a.tx - !!b.tx || (a.line.day || 99) - (b.line.day || 99));
+  const list = [...c.late.map((x) => ({ line: x.line, tx: null, mk: x.mk, guess: x.guess })), ...lateF, ...cur];
+  const lateOpen = [...c.late.filter((x) => !x.guess), ...lateF];
   const months = (arr) => U.listPT([...new Set(arr.map((x) => U.monthName(x.mk)))]);
   return `<section class="card ${reveal()}">
-    <div class="card-head"><h2>Contas do mês</h2><span class="pill">${done} de ${c.bills.length}</span></div>
+    <div class="card-head"><h2>Contas do mês</h2><span class="pill">${done} de ${total}</span></div>
     ${lateOpen.length ? `<p class="card-sub">${U.plural(lateOpen.length, 'conta', 'contas')} de ${months(lateOpen)} ainda em aberto: ${lateOpen.length === 1 ? 'entra' : 'entram'} na sobra prevista até você marcar ou dizer que não vai pagar.</p>` : ''}
     ${billsByFlowHTML(list, c.mk, 'data-act', true)}
+    ${nextFatHTML(st, c.mk)}
   </section>`;
 }
 
@@ -266,10 +289,15 @@ export function txRowHTML(t) {
   const sign = t.k === 'receita' || refund ? '+' : t.k === 'despesa' || resg ? '−' : '';
   // conta do plano marcada no “Paguei”/“Recebi”/“Guardei” (não veio do extrato nem foi marcada sozinha)
   const marked = t.p && !t.im && !t.auto && !t.ap ? { receita: 'recebido', invest: 'guardado' }[t.k] || 'pago' : '';
-  const tags = [t.ap ? 'aproximado' : '', t.im ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', t.pm ? `conta de ${U.monthName(t.pm)}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
+  const card = t.card ? M.cardById(S(), t.card) : null;
+  // compra no cartão: a data da compra na frente; depois o cartão e a fatura (a pagar, ou paga em tal dia)
+  const dm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const cardTxt = t.card && !t.rot ? `${card ? `cartão ${esc(card.name)}` : 'cartão'} · ${M.cashed(S(), t) ? `fatura paga em ${dm(t.d)}` : `fatura de ${dm(t.fat)}, a pagar`}` : '';
+  const when = t.card && t.buy && !t.rot ? t.buy : t.d;
+  const tags = [cardTxt, t.ap ? 'aproximado' : '', t.im && !t.card ? 'extrato' : '', t.auto ? 'automático' : '', marked ? `marcado como ${marked}` : '', t.pm ? `conta de ${U.monthName(t.pm)}` : '', refund ? 'estorno' : '', resg ? 'resgate' : '', t.cv ? 'fechamento do mês' : ''].filter(Boolean).join(' · ');
   return `<li><button class="tx" data-act="tx-open" data-id="${t.id}" data-mk="${t.mk}">
     <span class="emo">${cat.emoji}</span>
-    <span class="tx-txt"><b>${esc(t.n || cat.name)}</b><small>${t.n ? esc(cat.name) + ' · ' : ''}${U.dayLabel(t.d)}${tags ? ' · ' + tags : ''}</small></span>
+    <span class="tx-txt"><b>${esc(t.n || cat.name)}</b><small>${t.n ? esc(cat.name) + ' · ' : ''}${U.dayLabel(when)}${tags ? ' · ' + tags : ''}</small></span>
     <span class="tx-amt k-${refund ? 'receita' : t.k}">${sign}${money(Math.abs(t.v))}</span>
   </button></li>`;
 }
@@ -380,7 +408,7 @@ export function homeHTML() {
   else if (gap !== null && gap >= 2) h += comebackHTML(gap);
   else if (importDue()) h += importCardHTML();
   else if (!sk.checkinThisWeek && checkinWindow() && g.lastActive) h += checkinCardHTML();
-  if (c.bills.length || c.late.length) h += billsHTML(c);
+  if (c.bills.length || c.late.length || c.faturas.length || (c.lateFat || []).length || M.faturaIndex(st).some((f) => !f.paid && f.fat.slice(0, 7) > c.mk)) h += billsHTML(c);
   return h;
 }
 
@@ -405,12 +433,15 @@ function txFilterHTML(st, f) {
  * categoria (fold = false), vem tudo aberto: a lista já é curta e foi pedida.
  */
 function txsByFlowHTML(txs, mk, fold = true) {
-  return FLOWS.map((fl) => {
-    const list = txs.filter((t) => t.k === fl.k);
+  const st = S();
+  const flows = [...FLOWS, { k: 'cartao', cls: 'out', label: 'No cartão (fatura a pagar)' }];
+  return flows.map((fl) => {
+    const unpaid = (t) => !M.cashed(st, t);
+    const list = fl.k === 'cartao' ? txs.filter(unpaid) : txs.filter((t) => t.k === fl.k && !unpaid(t));
     if (!list.length) return '';
     const total = U.sum(list, (t) => t.v);
     // despesas saem (−), entradas entram (+); estornos podem deixar o total das despesas a favor
-    const sign = fl.k === 'receita' ? '+' : fl.k === 'despesa' ? (total < 0 ? '+' : '−') : total < 0 ? '−' : '';
+    const sign = fl.k === 'receita' ? '+' : fl.k === 'despesa' || fl.k === 'cartao' ? (total < 0 ? '+' : '−') : total < 0 ? '−' : '';
     const open = !fold || ctx.ui.openFlows.has(fl.k);
     const head = `<i class="sw ${fl.cls}"></i><b>${fl.label}</b><small>${list.length}</small><span class="flow-amt">${sign}${money(Math.abs(total))}</span>`;
     const title = fold
@@ -529,14 +560,14 @@ export function monthHTML() {
       const ahead = mk >= cm;
       const spent = Math.max(0, b.real);
       const left = ahead ? Math.max(0, b.verba - b.free) : 0;
-      const coming = ahead ? b.open + left : 0;
+      const coming = ahead ? b.open + (b.card || 0) + left : 0;
       const max = Math.max(b.prev, spent + coming);
       const fill = max ? (spent / max) * 100 : 0;
       const more = max ? (coming / max) * 100 : 0;
       const mark = b.prev && max ? (b.prev / max) * 100 : null;
       const overBy = catOver(b, ahead);
       const over = b.prev > 0 && overBy > 0;
-      const still = ahead ? [left >= 100 ? `resta ${m0(left)}` : '', b.open ? `falta pagar ${m0(b.open)}` : ''].filter(Boolean).join(' · ') : '';
+      const still = ahead ? [left >= 100 ? `resta ${m0(left)}` : '', b.open ? `falta pagar ${m0(b.open)}` : '', b.card ? `no cartão ${m0(b.card)}` : ''].filter(Boolean).join(' · ') : '';
       const note = over
         ? `<p class="bl-flag"><span class="flag-ic crit">!</span>${m0(overBy)} acima do previsto</p>${still ? `<p class="bl-note">${U.cap(still)}</p>` : ''}`
         : b.prev && ahead

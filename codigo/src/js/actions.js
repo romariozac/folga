@@ -69,8 +69,17 @@ export function checkVisao(events) {
   if (M.projection(st, curMk(), 12).every((r) => r.saldo >= 0)) G.giveBadge(st.core, 'visao', events);
 }
 
-export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm = null }) {
+export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm = null, card = null }) {
   const st = S();
+  // compra no cartão: conta quando a fatura é paga (no vencimento dela, enquanto não é paga)
+  const cardObj = card && k === 'despesa' ? M.cardById(st, card) : null;
+  const buy = d;
+  let fat = null;
+  if (cardObj) {
+    fat = M.dueFor(cardObj, buy);
+    const rec = M.fatPaidRec(st, cardObj.id, fat);
+    d = rec ? rec.d : fat;
+  }
   // regime de caixa: o lançamento fica no mês da data (quando o dinheiro entrou ou saiu); pm = o mês da conta do plano
   // que ele paga, quando é outro (a conta de novembro paga em dezembro)
   const m = U.mkOf(d);
@@ -86,6 +95,7 @@ export function addTx({ v, k, c, d = today(), n = '', p = null, ap = false, pm =
   if (p) t.p = p;
   if (pm) t.pm = pm;
   if (ap) t.ap = 1;
+  if (cardObj) Object.assign(t, { card: cardObj.id, buy, fat });
   bucket.tx.push(t);
   const events = [];
   const core = st.core;
@@ -137,8 +147,25 @@ export function updateTx(m, id, patch) {
   const t = b && b.tx.find((x) => x.id === id);
   if (!t) return m;
   const bm = t.p ? t.pm || m : null; // mês da conta que ele paga
-  Object.assign(t, patch);
+  const { card, ...rest } = patch;
+  const prevCard = t.card;
+  const prevBuy = t.buy;
+  Object.assign(t, rest);
   if (!t.n) delete t.n;
+  // compra no cartão: a data do formulário é a da compra; o lançamento vai para o vencimento da fatura dela (ou para o
+  // dia do pagamento, se ela já foi paga). Deixou de ser no cartão: volta para a data da compra
+  const cardObj = card ? M.cardById(st, card) : card === undefined && t.card ? M.cardById(st, t.card) || { id: t.card } : null;
+  if (cardObj && t.k === 'despesa') {
+    const buy = rest.d || prevBuy || t.d;
+    t.card = cardObj.id;
+    t.buy = buy;
+    if (!t.fat || prevCard !== cardObj.id || prevBuy !== buy) t.fat = cardObj.close ? M.dueFor(cardObj, buy) : t.fat || buy;
+    const rec = M.fatPaidRec(st, t.card, t.fat);
+    t.d = rec ? rec.d : t.fat;
+  } else if (prevCard && card !== undefined) {
+    t.d = rest.d || prevBuy || t.d;
+    for (const k of ['card', 'buy', 'fat', 'rot', 'from']) delete t[k];
+  }
   // regime de caixa: mudou a data para outro mês, o lançamento vai junto; continua pagando a conta do mês dela
   const nm = U.mkOf(t.d);
   if (t.p && bm !== nm) t.pm = bm;
@@ -151,6 +178,91 @@ export function updateTx(m, id, patch) {
   }
   store.save(keys);
   return nm;
+}
+
+// ---------- cartão de crédito: cartões e faturas ----------
+/** Cria ou atualiza um cartão: { id?, name, close, due }. */
+export function saveCard({ id = null, name, close, due }) {
+  const core = S().core;
+  core.cards ||= [];
+  const c = { id: id || 'k_' + U.uid(), name: String(name || 'Cartão').trim().slice(0, 30) || 'Cartão', close: U.clamp(+close || 1, 1, 31), due: U.clamp(+due || 1, 1, 31) };
+  const i = core.cards.findIndex((x) => x.id === c.id);
+  if (i >= 0) core.cards[i] = c;
+  else core.cards.push(c);
+  store.save(['core']);
+  return c;
+}
+
+/** Tira o cartão da lista (as compras dele continuam, com as faturas delas). */
+export function removeCard(id) {
+  const core = S().core;
+  core.cards = (core.cards || []).filter((c) => c.id !== id);
+  store.save(['core']);
+}
+
+/** Muda a data de um lançamento (e o mês, no regime de caixa). */
+function moveTx(t, fromMk, d, keys) {
+  const st = S();
+  t.d = d;
+  const nm = U.mkOf(d);
+  keys.add('m-' + fromMk);
+  if (nm === fromMk) return;
+  st.months[fromMk].tx = st.months[fromMk].tx.filter((x) => x !== t);
+  (st.months[nm] ||= { updatedAt: 0, tx: [] }).tx.push(t);
+  keys.add('m-' + nm);
+}
+
+/**
+ * Paguei a fatura (cartão, vencimento): as compras dela passam a ter saído no dia do pagamento. Pagou menos (rest): o
+ * que faltou vai para a próxima fatura (rotativo, com juros no banco): sai desta e entra na seguinte. Devolve a fatura
+ * (ou null).
+ */
+export function payFatura(cardId, fat, v, d = today(), rest = true) {
+  const st = S();
+  const key = M.fatKey(cardId, fat);
+  const f = M.faturaIndex(st).find((x) => x.key === key);
+  if (!f) return null;
+  (st.core.fatPaid ||= {})[key] = { d, v: Math.round(v) };
+  const keys = new Set(['core']);
+  for (const { t, mk } of f.txs) moveTx(t, mk, d, keys);
+  const left = f.total - Math.round(v);
+  if (rest && left >= 100) {
+    const card = M.cardById(st, cardId);
+    const nf = M.nextDue(card, fat);
+    const nrec = M.fatPaidRec(st, cardId, nf);
+    const now = Date.now();
+    const out = { id: U.uid() + 'o', d, v: -left, k: 'despesa', c: 'cartao', n: `Resto para a fatura de ${U.monthShort(nf)} (rotativo)`, card: cardId, fat, rot: 'out', t: now };
+    const inn = { id: U.uid() + 'i', d: nrec ? nrec.d : nf, v: left, k: 'despesa', c: 'cartao', n: `Resto da fatura de ${U.monthShort(fat)} (rotativo)`, card: cardId, fat: nf, buy: d, rot: 'in', from: fat, t: now };
+    for (const t of [out, inn]) {
+      const m = U.mkOf(t.d);
+      (st.months[m] ||= { updatedAt: 0, tx: [] }).tx.push(t);
+      keys.add('m-' + m);
+    }
+  }
+  store.save([...keys]);
+  return f;
+}
+
+/** Desmarca o pagamento da fatura: as compras voltam para o vencimento e o resto mandado para a próxima sai. Devolve o que refaz. */
+export function unpayFatura(cardId, fat) {
+  const st = S();
+  const key = M.fatKey(cardId, fat);
+  const rec = (st.core.fatPaid || {})[key] || null;
+  if (st.core.fatPaid) delete st.core.fatPaid[key];
+  const keys = new Set(['core']);
+  let hadRest = false;
+  for (const mk of Object.keys(st.months)) {
+    const b = st.months[mk];
+    const keep = b.tx.filter((t) => !(t.card === cardId && ((t.rot === 'out' && t.fat === fat) || (t.rot === 'in' && t.from === fat))));
+    if (keep.length !== b.tx.length) {
+      hadRest = true;
+      b.tx = keep;
+      keys.add('m-' + mk);
+    }
+  }
+  for (const mk of Object.keys(st.months)) for (const t of [...st.months[mk].tx]) if (t.card === cardId && t.fat === fat) moveTx(t, mk, fat, keys);
+  store.save([...keys]);
+  return rec ? { cardId, fat, d: rec.d, v: rec.v, rest: hadRest } : null;
 }
 
 export function findTx(m, id) {
@@ -933,7 +1045,7 @@ export function skipDouble(key, on = true) {
 }
 
 // ---------- importação ----------
-export function commitImport(items, { replaceAcertos = null, learn = [], dropWrong = [] } = {}) {
+export function commitImport(items, { replaceAcertos = null, learn = [], dropWrong = [], card = null } = {}) {
   const st = S();
   const g = st.core.game;
   const events = [];
@@ -972,8 +1084,12 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
   const investMonths = new Set();
   for (const it of items) {
     if (it.status !== 'add' || !it.cat) continue;
-    // regime de caixa: no mês da data do extrato; ligado a uma conta de outro mês, guarda o mês dela (pm)
-    const mk = U.mkOf(it.date);
+    // regime de caixa: no mês da data do extrato; ligado a uma conta de outro mês, guarda o mês dela (pm). Fatura do
+    // cartão (card = { id, due }): a compra fica no vencimento da fatura (ou no dia em que ela foi paga)
+    const isCard = !!(card && it.kind === 'despesa');
+    const cardRec = isCard ? M.fatPaidRec(st, card.id, card.due) : null;
+    const cashD = isCard ? (cardRec ? cardRec.d : card.due) : it.date;
+    const mk = U.mkOf(cashD);
     if (it.p) {
       linked++;
       // conciliação: a conta já estava marcada (à mão ou no automático) e o lançamento do extrato fica no lugar
@@ -989,7 +1105,8 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
         if (old.carry) it.oldCarry = old.carry;
       }
     }
-    const t = { id: U.uid() + count, d: it.date, v: it.refund ? -it.amount : it.amount, k: it.kind, c: it.cat, n: it.desc, im: 1, fp: it.fp, t: Date.now() + count };
+    const t = { id: U.uid() + count, d: cashD, v: it.refund ? -it.amount : it.amount, k: it.kind, c: it.cat, n: it.desc, im: 1, fp: it.fp, t: Date.now() + count };
+    if (isCard) Object.assign(t, { card: card.id, buy: it.date, fat: card.due });
     if (it.p) t.p = it.p;
     if (it.p && it.billMk && it.billMk !== mk) t.pm = it.billMk;
     (st.months[mk] ||= { updatedAt: 0, tx: [] }).tx.push(t);
@@ -1013,6 +1130,20 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     if (it.kind === 'invest' && !it.refund) investMonths.add(mk);
   }
   if (skips.length) st.core.settings.dupSkip = [...(st.core.settings.dupSkip || []), ...skips].slice(-300);
+  // extrato da conta: o pagamento da fatura (que não conta como gasto, porque as compras já estão lançadas) confirma a
+  // fatura do cartão que vence perto daquele dia: as compras dela passam a ter saído no dia do pagamento
+  const fatsPaid = [];
+  if (!card)
+    for (const it of items) {
+      if (it.status !== 'ignore' || !/^Pagamento da fatura do cartão/.test(it.reason || '')) continue;
+      const f = M.faturaIndex(st)
+        .filter((x) => !x.paid && Math.abs(U.daysBetween(x.fat, it.date)) <= 7)
+        .sort((a, b) => Math.abs(U.daysBetween(a.fat, it.date)) - Math.abs(U.daysBetween(b.fat, it.date)))[0];
+      if (!f) continue;
+      payFatura(f.card, f.fat, it.amount, it.date, true);
+      fatsPaid.push({ card: f.card, fat: f.fat });
+      keys.add('core');
+    }
   for (const r of learn) {
     prevRules.push([r.key, st.core.rules[r.key]]);
     st.core.rules[r.key] = r.cat;
@@ -1035,7 +1166,7 @@ export function commitImport(items, { replaceAcertos = null, learn = [], dropWro
     for (const m of new Set([...keys].filter((k) => k.startsWith('m-')).map((k) => k.slice(2)).concat(items.filter((it) => it.status === 'add' && it.p && it.billMk).map((it) => it.billMk)))) checkAllBills(m, events);
   }
   store.save([...keys]);
-  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore } };
+  return { events, count, out, inn, linked, replaced, dropped, undo: { added, removed, prevRules, xp: g.xp - xp0, count, plan: planBefore, fatsPaid } };
 }
 
 /** Desfaz uma importação: tira os lançamentos que ela criou, devolve os acertos trocados e as regras e o XP. */
@@ -1043,6 +1174,7 @@ export function undoImport(res) {
   const st = S();
   const u = res.undo;
   const keys = new Set(['core']);
+  for (const f of u.fatsPaid || []) unpayFatura(f.card, f.fat);
   for (const { mk, id } of u.added) {
     const b = st.months[mk];
     if (!b) continue;

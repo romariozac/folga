@@ -4806,3 +4806,52 @@ details.tech code {
   color: var(--ink-2);
   font-weight: 600;
 }
+/* contas do mês: a fatura do cartão ainda aberta (vence depois deste mês) */
+.fat-next {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fat-next .emo {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 20px;
+}
+.fat-next-txt {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.fat-next-txt small {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.fat-next b {
+  flex: none;
+  font-size: 15px;
+}
+.imp-card .two {
+  align-items: center;
+}
+.imp-card-name {
+  font-weight: 650;
+}

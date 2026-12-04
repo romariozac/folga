@@ -1,5 +1,5 @@
 // Modelo de dados e cálculos do plano (projeção) e do mês (previsto x realizado).
-import { addMonths, monthDiff, isoDate, sum, monthShortYear, listPT, MES_CURTO } from './util.js';
+import { addMonths, monthDiff, isoDate, sum, monthShortYear, listPT, MES_CURTO, pad, daysInMonth } from './util.js';
 import { MERCHANTS } from './merchants.js';
 
 export const KIND_LABEL = { despesa: 'Gasto', receita: 'Receita', invest: 'Investimento' };
@@ -156,6 +156,10 @@ export function defaultCore() {
     autoSkip: {}, // contas automáticas desmarcadas: { 'linhaId@YYYY-MM': 1 }
     lateSkip: {}, // contas vencidas de meses anteriores que a pessoa disse que não vai pagar ou receber: { 'linhaId@YYYY-MM': 1 }
     closes: {}, // fechamento do mês: como foi coberto o que faltou (ver CLOSE_HOW)
+    // cartões de crédito: [{ id, name, close (dia do fechamento), due (dia do vencimento) }]
+    cards: [],
+    // faturas pagas: { 'cartão@AAAA-MM-DD (vencimento)': { d (dia do pagamento), v (quanto foi pago) } }
+    fatPaid: {},
     game: {
       xp: 0,
       badges: {},
@@ -500,6 +504,56 @@ export function guessFor(S, lineId, mk) {
   return presume(S, mk, lines, txOf(S, mk), (l) => amountIn(l, mk, out), (l) => idx.has(`${l.id}@${mk}`)).byLine.get(lineId) || [];
 }
 
+// ---------- cartão de crédito em regime de caixa ----------
+// A compra no cartão conta quando a fatura é paga: o lançamento leva card (o cartão), buy (a data da compra), fat (o
+// vencimento da fatura em que ela cai) e d (no regime de caixa, o dia em que o dinheiro sai: o vencimento, enquanto a
+// fatura não é paga; o dia do pagamento, depois). Até a fatura ser paga, a compra entra no que ainda vai sair, não no
+// realizado. Pagou só parte: o resto vai para a próxima fatura (lançamentos com rot: 'out' nesta e 'in' na próxima).
+
+const isoOf = (y, m, d) => {
+  const t = y * 12 + (m - 1);
+  const yy = Math.floor(t / 12);
+  const mm = (t % 12) + 1;
+  return `${yy}-${pad(mm)}-${pad(Math.min(d, daysInMonth(`${yy}-${pad(mm)}`)))}`;
+};
+
+export const cardById = (S, id) => (S.core.cards || []).find((c) => c.id === id) || null;
+
+/** Vencimento da fatura em que cai uma compra feita em buy: a partir do dia do fechamento, ela vai para a fatura seguinte. */
+export function dueFor(card, buy) {
+  const [y, m, d] = buy.split('-').map(Number);
+  const cm = d >= card.close ? m + 1 : m; // mês em que esta fatura fecha
+  return isoOf(y, card.due > card.close ? cm : cm + 1, card.due);
+}
+
+/** Vencimento da fatura seguinte (mesmo cartão). */
+export function nextDue(card, fat) {
+  const [y, m] = fat.split('-').map(Number);
+  return isoOf(y, m + 1, card ? card.due : +fat.slice(8, 10));
+}
+
+export const fatKey = (card, fat) => `${card}@${fat}`;
+export const fatPaidRec = (S, card, fat) => (S.core.fatPaid || {})[fatKey(card, fat)] || null;
+/** O lançamento já saiu do bolso? Só não saiu a compra no cartão de uma fatura ainda não paga. */
+export const cashed = (S, t) => !t.card || !t.fat || !!fatPaidRec(S, t.card, t.fat);
+
+/** Faturas de todos os cartões: `${cartão}@${vencimento}` → { key, card, fat, total, n, txs: [{ t, mk }], paid }. */
+export function faturaIndex(S) {
+  const idx = new Map();
+  for (const mk in S.months)
+    for (const t of S.months[mk].tx) {
+      if (!t.card || !t.fat) continue;
+      const k = fatKey(t.card, t.fat);
+      let f = idx.get(k);
+      if (!f) idx.set(k, (f = { key: k, card: t.card, fat: t.fat, total: 0, n: 0, txs: [] }));
+      f.total += t.v;
+      if (t.rot !== 'out') f.n++;
+      f.txs.push({ t, mk });
+    }
+  for (const f of idx.values()) f.paid = fatPaidRec(S, f.card, f.fat);
+  return [...idx.values()].sort((a, b) => a.fat.localeCompare(b.fat));
+}
+
 /** Previsto x realizado de um mês (por grupo em byCat; por item em bySub). */
 export function monthCalc(S, mk) {
   const lines = S.core.plan.filter((l) => occurs(l, mk));
@@ -539,15 +593,18 @@ export function monthCalc(S, mk) {
     slot(bySub, l.cat, l.kind).prev += v;
   }
   for (const t of txs) {
-    real[t.k] += t.v;
+    // compra no cartão de fatura ainda não paga: ainda não saiu (fica fora do realizado), mas vai sair neste mês
+    const cash = cashed(S, t);
+    if (cash) real[t.k] += t.v;
     const b = slot(byCat, gid(t.c), t.k);
-    b.real += t.v;
+    if (cash) b.real += t.v;
+    else b.card = (b.card || 0) + t.v;
     b.n++;
     // ligado a uma conta (deste mês ou de outro): é o que saiu ou entrou de fato neste mês
     if (t.p) b.paid += t.v;
     else if (!asBill.has(t)) b.free += t.v;
     const s = slot(bySub, t.c, t.k);
-    s.real += t.v;
+    if (cash) s.real += t.v;
     s.n++;
   }
   const bills = lines
@@ -573,6 +630,12 @@ export function monthCalc(S, mk) {
   // neste mês) ou dispensadas. As que parecem pagas por um lançamento daquele mês só pedem confirmação.
   const late = mk === isoDate().slice(0, 7) ? lateBills(S, mk, idx) : [];
   for (const x of late) if (!x.guess) exp[x.line.kind] += x.v;
+  // faturas do cartão: as deste mês (pagas ou não) e, no mês atual, as de meses anteriores ainda não pagas (vencidas:
+  // as compras delas ficaram fora do realizado daquele mês e ainda vão sair)
+  const allFat = faturaIndex(S);
+  const faturas = allFat.filter((f) => f.fat.slice(0, 7) === mk);
+  const lateFat = mk === isoDate().slice(0, 7) ? allFat.filter((f) => !f.paid && f.fat.slice(0, 7) < mk) : [];
+  for (const f of lateFat) exp.despesa += f.total;
 
   return {
     mk,
@@ -585,6 +648,8 @@ export function monthCalc(S, mk) {
     bills,
     late,
     presumed,
+    faturas,
+    lateFat,
     exp,
     saldoPrev: prev.receita - prev.despesa - prev.invest,
     saldoReal: real.receita - real.despesa - real.invest,
@@ -641,7 +706,7 @@ export function cashMigrate(S) {
 /** Resultado realizado de um mês: entradas − despesas − o que foi guardado. */
 function realOf(S, mk) {
   let s = 0;
-  for (const t of txOf(S, mk)) s += t.k === 'receita' ? t.v : -t.v;
+  for (const t of txOf(S, mk)) if (cashed(S, t)) s += t.k === 'receita' ? t.v : -t.v;
   return s;
 }
 

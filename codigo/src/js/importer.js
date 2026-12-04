@@ -451,8 +451,19 @@ export function parseText(text, typeHint = null, hints = null) {
   let dcMarks = 0;
   const unmarked = []; // valores sem D/C nem sinal
   const extras = [];
+  let due = null; // vencimento da fatura (“Vencimento: 09/12/2026”)
   for (const raw of text.split(/\r?\n/)) {
     const nl = norm(raw).replace(/\s+/g, ' ');
+    if (!due) {
+      const vm = nl.match(/\b(?:vencimento|vence em|data de vencimento)\b[^0-9]{0,24}(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{1,2}\s*(?:de\s+)?(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?(?:\s*(?:de\s+)?\d{4})?)/);
+      if (vm) {
+        due = parseDate(vm[1]);
+        // sem o ano: o vencimento costuma ser no futuro (o parseDate puxaria para o ano passado)
+        const x = vm[1].trim();
+        const hasYear = /\d{4}/.test(x) || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2}$/.test(x);
+        if (due && !hasYear && U.daysBetween(due, U.isoDate()) > 45) due = `${+due.slice(0, 4) + 1}${due.slice(4)}`;
+      }
+    }
     const tot = nl.match(/total dos lancamentos atuais:?\s*(?:r\$\s*)?([\d.]+,\d{2})/);
     if (tot) check = { label: 'Total dos lançamentos atuais', total: parseAmount(tot[1]) };
     const iof = nl.match(/repasse de iof em r\$\s*([\d.]+,\d{2})/);
@@ -521,7 +532,7 @@ export function parseText(text, typeHint = null, hints = null) {
     const last = rows.map((r) => r.date).sort().pop();
     for (const e of extras) rows.push({ date: last, desc: e.desc, sa: conv === 'neg-out' ? -Math.abs(e.sa) : Math.abs(e.sa) });
   }
-  return { rows, type, conv, check };
+  return { rows, type, conv, check, due };
 }
 
 /** Lê um arquivo e devolve as linhas brutas. */
@@ -682,7 +693,7 @@ export function buildBatch(S, parsed, type = parsed.type || 'conta', flip = fals
   }
   // índice do que já existe, para não duplicar
   const existing = [];
-  for (const mk of Object.keys(S.months)) for (const t of S.months[mk].tx) existing.push({ ...t, mk, used: false });
+  for (const mk of Object.keys(S.months)) for (const t of S.months[mk].tx) existing.push({ ...t, d: t.buy || t.d, mk, used: false });
   const fps = new Set(existing.filter((t) => t.fp).map((t) => t.fp));
   // já importado antes com a descrição um pouco diferente (o mesmo print lido de novo, outro recorte da tela)
   const imported = existing.filter((t) => t.im && t.n);
