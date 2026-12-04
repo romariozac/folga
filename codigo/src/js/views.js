@@ -550,7 +550,7 @@ export function monthHTML() {
 
   const f = ctx.ui.txFilter;
   const cats = Object.values(c.byCat)
-    .filter((b) => b.kind === 'despesa' && (b.prev || b.real))
+    .filter((b) => b.kind === 'despesa' && (b.prev || b.real || b.card))
     .sort((a, b) => Math.max(b.prev, b.real) - Math.max(a.prev, a.real));
   const bullets = cats
     .map((b) => {
@@ -573,10 +573,10 @@ export function monthHTML() {
         : b.prev && ahead
           ? `<p class="bl-note">${still ? U.cap(still) : b.real ? 'Previsto já usado' : 'Nada lançado ainda'}</p>`
           : !b.prev
-            ? '<p class="bl-note">Fora do plano</p>'
+            ? `<p class="bl-note">Fora do plano${still ? ` · ${still}` : ''}</p>`
             : '';
       const subs = Object.values(c.bySub)
-        .filter((x) => M.groupId(st, x.id) === b.id && (x.prev || x.real))
+        .filter((x) => M.groupId(st, x.id) === b.id && (x.prev || x.real || x.n))
         .sort((x, y) => Math.max(y.prev, y.real) - Math.max(x.prev, x.real));
       const canOpen = subs.length > 1 || (subs.length === 1 && subs[0].id !== b.id);
       const open = canOpen && ctx.ui.openCats.has(b.id);

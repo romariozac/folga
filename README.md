@@ -220,7 +220,7 @@ quando o app abre.
 
 A compra no cartão conta **quando a fatura é paga**, como no extrato do banco: o saldo do app é sempre o saldo do banco.
 
-- **Cadastre o cartão** em *Ajustes › Cartões de crédito*: nome, **dia do fechamento** e **dia do vencimento** (dá para ter
+- **Cadastre o cartão** em *Ajustes › Cartões de crédito* (ou toque no **💳** da tela de lançar, que abre o cadastro): nome, **dia do fechamento** e **dia do vencimento** (dá para ter
   mais de um). Compras a partir do dia do fechamento vão para a fatura seguinte: com fechamento no dia 2 e vencimento no
   dia 9, uma compra de 25/11 entra na fatura que vence em 09/12 e conta em dezembro, no dia 9.
 - **Cada compra** mostra a data dela e a fatura: *Combustível · 25 nov · cartão Itaú · fatura de 09/12, a pagar*. Lançada
@@ -232,7 +232,11 @@ A compra no cartão conta **quando a fatura é paga**, como no extrato do banco:
 - **Pagou só parte:** o que faltou vai para a fatura seguinte (*Resto da fatura de dez (rotativo)*), com o aviso de que no
   banco isso entra no rotativo, com juros.
 - **O extrato confirma sozinho:** ao importar o extrato com o *PAGAMENTO FATURA*, a fatura que vence perto daquele dia
-  fica paga, com o valor e a data do extrato (o pagamento não conta de novo como gasto).
+  fica paga, com o valor e a data do extrato (o pagamento não conta de novo como gasto). Se o extrato chegar antes da
+  fatura, o pagamento fica guardado e a fatura importada depois já entra paga.
+- **Plano:** os meses seguintes contam o plano mais o que já se sabe deles (as compras no cartão que vencem lá).
+- **Exportar lançamentos:** a coluna *Cartão* traz o cartão, o dia da compra e a fatura; compra de fatura ainda não paga
+  vale 0 em *No saldo*.
 - **Fatura vencida e não paga** continua em *A pagar*, como as outras contas em aberto, até ser paga.
 - **A próxima fatura** (ainda aberta) aparece embaixo das contas: *Fatura Itaú que vence em 09/01 · R$ 850 até agora*.
 
@@ -330,7 +334,13 @@ Este repositório tem o site publicado na raiz (é o que o GitHub Pages serve) e
 
 ```bash
 cd codigo && npm install && node build.mjs
+npm test        # cálculos e importação (node --test, sem dependências)
+npm run e2e     # o app gerado no navegador (precisa do Playwright)
 ```
+
+Os testes ficam em `codigo/test/`: `model.test.mjs` (regime de caixa, contas vencidas, pagamento parecido, cartão,
+projeção e metas), `importer.test.mjs` (entrada x saída, extrato x fatura, vencimento da fatura, repetidos) e `e2e.mjs`
+(cenários no app gerado, num celular estreito). Os dados de teste são fictícios.
 
 O build gera `codigo/dist/` com o `index.html` (CSS, JS e a fonte Bricolage Grotesque embutidos, licença OFL),
 `vendor/` com o pdf.js (licença Apache 2.0, carregado só ao importar PDF), `vendor/ocr/` com o leitor de prints

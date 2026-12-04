@@ -7,7 +7,7 @@ import * as A from './actions.js';
 import { store } from './store.js';
 import { IC, $, $$, openSheet, closeSheet, sheetHead, confirmDialog, toast, vibrate } from './ui.js';
 import { legendHTML, mountChart, billsByFlowHTML, carryNote, fatItem, txRowHTML } from './views.js';
-import { openCards } from './cardsui.js';
+import { openCards, openCardEditor } from './cardsui.js';
 import { catBrowserHTML, catPickerHTML, catPickerClick, createFromSearch, openCategories } from './catui.js';
 import { openImport } from './importui.js';
 
@@ -36,7 +36,7 @@ export const readMonth = (form, name) => `${form.elements[name + '_y'].value}-${
 // =============== LANÇAMENTO RÁPIDO ===============
 export function openQuickAdd(kind = 'despesa') {
   const q = { kind, cents: 0, cat: null, date: today(), note: '', card: null };
-  const cards = S().core.cards || [];
+  const cardsNow = () => S().core.cards || [];
   const cardHint = () => {
     const c = M.cardById(S(), q.card);
     const f = c ? M.dueFor(c, q.date) : null;
@@ -68,7 +68,7 @@ export function openQuickAdd(kind = 'despesa') {
     <div class="qa-amount zero" aria-live="polite"><span class="cur">R$</span><span class="val">0,00</span></div>
     <div class="qa-meta">
       <label class="date-chip">${IC.month}<select data-f="date" aria-label="Data"></select><input type="date" data-f="date2" hidden></label>
-      ${cards.length ? `<button type="button" class="date-chip cc-chip" data-cc aria-pressed="false" aria-label="Compra no cartão de crédito" title="Compra no cartão de crédito">💳</button>` : ''}
+      <button type="button" class="date-chip cc-chip" data-cc aria-pressed="false" aria-label="Compra no cartão de crédito" title="Compra no cartão de crédito">💳</button>
       <input class="qa-note" data-f="note" placeholder="Descrição (opcional)" maxlength="80" aria-label="Descrição">
     </div>
     <p class="qa-hint"></p>
@@ -185,6 +185,17 @@ export function openQuickAdd(kind = 'despesa') {
         if (e.target.closest('[data-more-close]')) return closeMore();
         const ccb = e.target.closest('[data-cc]');
         if (ccb) {
+          const cards = cardsNow();
+          // sem cartão cadastrado: cadastra agora e já liga
+          if (!cards.length) {
+            openCardEditor(null, (c) => {
+              q.card = c.id;
+              ccb.classList.add('on');
+              ccb.setAttribute('aria-pressed', 'true');
+              $('.qa-hint', el).textContent = cardHint();
+            });
+            return;
+          }
           // nenhum → primeiro cartão → segundo… → nenhum
           const i = cards.findIndex((c) => c.id === q.card);
           q.card = i + 1 < cards.length ? cards[i + 1].id : null;
