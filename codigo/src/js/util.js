@@ -84,13 +84,6 @@ export function daysInMonth(mk) {
   const [y, m] = mk.split('-').map(Number);
   return new Date(y, m, 0).getDate();
 }
-/** Chave da semana = data da segunda-feira daquela semana. */
-export function weekKey(iso) {
-  const d = parseISO(iso);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return isoDate(d);
-}
-
 export const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 export const MES_CURTO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 export const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];

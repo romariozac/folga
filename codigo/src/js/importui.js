@@ -66,10 +66,6 @@ export function openImport() {
     guessed: 0,
     ctl: null,
     loadingMsg: '',
-    pbills: [], // contas do plano no período do extrato (para conciliar à mão)
-    concAll: false, // "No plano, sem par aqui" aberto
-    nudge: null, // conciliação: item que ainda falta responder (destacado)
-    qplan: [], // pergunta: itens do plano oferecidos (na ordem dos botões)
     peek: null, // resumo: lista aberta embaixo dos quadros ('add', 'ask' ou 'ign')
     cardId: null, // fatura do cartão: de qual cartão
     due: null, // fatura do cartão: o vencimento (as compras contam nesse dia, quando o dinheiro sai)
@@ -117,27 +113,9 @@ export function openImport() {
       };
       const rebuild = () => {
         st.items = IM.buildBatch(S(), st.parsed, st.type, st.flip);
-        st.pbills = IM.periodBills(S(), st.items, st.type);
-        st.concAll = false;
-        st.nudge = null;
         st.guessed = 0;
         regroup();
         st.acertos = IM.acertosInRange(S(), st.items);
-      };
-
-      // ---------- conciliação com o plano ----------
-      const src = () => (st.type === 'cartao' ? 'da fatura' : 'do extrato');
-      const srcIn = () => (st.type === 'cartao' ? 'na fatura' : 'no extrato');
-      const pairs = () => st.items.map((it, i) => ({ it, i })).filter(({ it }) => it.match);
-      const undecided = () => st.items.filter((it) => it.match && it.match.tier === 'talvez' && !it.link && !it.decided);
-      // contas do período sem lançamento ligado (nem sugerido, esperando resposta)
-      const looseBills = () => st.pbills.filter((b) => !st.items.some((it) => it.match && it.match.type === 'bill' && it.match.key === b.key && (it.link || !it.decided)));
-      const hasConc = () => st.items.some((it) => it.match) || st.pbills.length > 0;
-      const afterConc = () => {
-        st.nudge = null;
-        regroup();
-        st.step = st.questions.length ? 'ask' : 'review';
-        draw();
       };
 
       /** Compras que o banco negou ou cancelou (ficam de fora) e as que já tinham entrado antes por engano. */
@@ -256,279 +234,21 @@ export function openImport() {
           <p class="card-sub">Eu reconheço estabelecimentos comuns (iFood, Uber, Netflix, postos, farmácias…) e aprendo com as suas respostas: da próxima vez, pergunto menos.</p>
           ${st.guessed ? `<p class="ok-line">${IC.check} ${U.plural(st.guessed, 'palpite aceito', 'palpites aceitos')}. Você confere na revisão.</p>` : ''}
           ${guessHTML()}
-          ${concSumHTML()}
+          ${dupSumHTML()}
           <div class="row-btns stick">${
-            undecided().length
-              ? `<button type="button" class="btn lime wide" data-go="conc">Confirmar ${U.plural(undecided().length, 'conta do plano', 'contas do plano')}</button>`
-              : st.questions.length
+            st.questions.length
                 ? `<button type="button" class="btn lime wide" data-go="ask">Responder ${U.plural(st.questions.length, 'pergunta', 'perguntas')}</button>`
                 : `<button type="button" class="btn primary wide" data-go="review">Revisar e lançar</button>`
           }</div>`;
       };
 
-      /** Resumo da conciliação na primeira tela: o que foi ligado sozinho, o que falta confirmar e o que não apareceu. */
-      const concSumHTML = () => {
-        if (!hasConc()) return '';
-        const ok = st.items.filter((it) => it.link && it.match.type === 'bill');
-        const dup = st.items.filter((it) => it.link && it.match.type === 'tx');
-        const tv = undecided();
-        const loose = looseBills();
-        const short = (names) => esc(names.length > 4 ? `${names.slice(0, 3).join(', ')} e mais ${names.length - 3}` : U.listPT(names));
-        const lines = [];
-        if (tv.length) lines.push(`<b>${U.plural(tv.length, 'para você confirmar', 'para você confirmar')}:</b> o valor bate, mas pode não ser a mesma coisa`);
-        if (ok.length) lines.push(`<b>${U.plural(ok.length, 'ligada sozinha', 'ligadas sozinhas')}:</b> ${short(ok.map((it) => it.billName))}`);
-        if (dup.length) {
-          // na fatura, o que foi lançado à mão sem o 💳 passa para o cartão
-          const nc = st.type === 'cartao' ? dup.filter((it) => IM.goesToCard(it)).length : 0;
-          const ncTxt = !nc ? '' : nc === dup.length ? ` e ${nc === 1 ? 'passa' : 'passam'} para o cartão` : ` (${nc === 1 ? '1 passa' : `${nc} passam`} para o cartão)`;
-          lines.push(`<b>${U.plural(dup.length, 'lançamento que você já tinha feito', 'lançamentos que você já tinha feito')}:</b> não ${dup.length === 1 ? 'entra' : 'entram'} de novo${ncTxt}`);
-        }
-        if (loose.length) lines.push(`<b>${loose.length === 1 ? '1 conta do plano não apareceu' : `${loose.length} contas do plano não apareceram`}</b> ${srcIn()}: ${short(loose.map((b) => b.line.name))}`);
-        return `<div class="conc-sum"><span class="imp-ic">🔗</span><div><h3>Contas do plano</h3>${lines.map((l) => `<p>${l}</p>`).join('')}${tv.length ? '' : `<button type="button" class="link small" data-go="conc">Ver as contas do plano</button>`}</div></div>`;
-      };
-
-      const LBL = {
-        despesa: { done: 'paga', open: 'a pagar' },
-        receita: { done: 'recebida', open: 'a receber' },
-        invest: { done: 'guardada', open: 'a guardar' },
-      };
-      /** "dia 5", "dia 5 de novembro" (conta de outro mês), "novembro" (sem dia) e a parcela. */
-      const billWhen = (b, refMk = null) => {
-        const parts = [];
-        const other = refMk && b.mk !== refMk;
-        if (b.line.day) parts.push(`dia ${b.line.day}${other ? ` de ${U.monthName(b.mk)}` : ''}`);
-        else parts.push(U.monthName(b.mk));
-        const par = M.parcelaOf(b.line, b.mk);
-        if (par) parts.push(`parcela ${par.n} de ${par.total}`);
-        return parts.join(' · ');
-      };
-      const billState = (b) => {
-        const t = b.tx;
-        if (!t) return LBL[b.line.kind].open;
-        return `${t.auto ? 'marcada sozinha' : 'marcada por você'}${t.v !== b.line.amount ? ` com ${money(t.v)}` : ''}`;
-      };
-
-      /** O que acontece com o par, ligado ou não (e, sem resposta, o que cada resposta faz). */
-      const outcome = (it) => {
-        const m = it.match;
-        if (m.type === 'tx')
-          return it.link
-            ? { t: it.toCard ? 'Não entra de novo: o que você lançou sem o 💳 passa para o cartão e conta quando a fatura for paga.' : 'Não entra de novo: fica o que você lançou.' }
-            : { t: 'Entra de novo: fica duas vezes.', warn: true };
-        const name = `“${esc(m.line.name)}”`;
-        const L = LBL[m.line.kind];
-        if (m.tier === 'talvez' && !it.link && !it.decided)
-          return {
-            t: m.tx
-              ? `${name} já está marcada como ${L.done}. Se for o mesmo, fica só este lançamento, com o valor e a data ${src()}. Se não for, ele entra separado.`
-              : `Se for o mesmo, ${name} fica ${L.done} com ${money(it.amount)}. Se não for, ele entra separado.`,
-          };
-        if (it.link) {
-          if (!m.tx) return { t: `${name} fica ${L.done}, com ${money(it.amount)}.` };
-          if (m.tx.v === it.amount) return { t: `${name} já estava marcada como ${L.done}: fica só este lançamento, com a data ${src()}.` };
-          return { t: `${name} estava marcada com ${money(m.tx.v)}: passa a ${money(it.amount)}, o valor ${src()}.` };
-        }
-        if (m.tx) return { t: `Entra separado, e ${name} continua marcada como ${L.done}. Se for o mesmo, conta duas vezes.`, warn: true };
-        return { t: `Entra separado, e ${name} continua ${L.open}.` };
-      };
-
-      /** Um par para confirmar: o lançamento do extrato em cima, o item do plano embaixo. */
-      const cardHTML = ({ it, i }) => {
-        const m = it.match;
-        const on = !!it.link;
-        const und = m.tier === 'talvez' && !on && !it.decided;
-        const sign = it.kind === 'receita' ? '+' : '−';
-        const ext = `<div class="cc-row"><span class="cc-tag">${st.type === 'cartao' ? 'Fatura' : 'Extrato'}</span><span class="cc-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)}</small></span><span class="cc-amt${it.kind === 'receita' ? ' k-receita' : ''}">${sign}${money(it.amount)}</span></div>`;
-        const c = M.catById(S(), m.line.cat);
-        const plan = `<div class="cc-row"><span class="cc-tag">Plano</span><span class="cc-txt"><b>${c.emoji} ${esc(m.line.name)}</b><small>${billWhen(m, U.mkOf(it.date))} · ${billState(m)}</small></span><span class="cc-amt">${money(m.line.amount)}</span></div>`;
-        const why = m.why && m.why.length ? `<p class="cc-why">${esc(m.why.join(' · '))}</p>` : '';
-        const o = outcome(it);
-        return `<li class="cc${on ? ' on' : ''}${und ? ' und' : ''}${st.nudge === i ? ' nudge' : ''}" data-cc="${i}">
-          ${ext}${plan}${why}
-          <div class="seg full cc-seg" role="group" aria-label="É o mesmo?">
-            <button type="button" data-link="${i}" data-on="1" class="${on ? 'on' : ''}" aria-pressed="${on}">${IC.check}É o mesmo</button>
-            <button type="button" data-link="${i}" data-on="0" class="${!on && !und ? 'on' : ''}" aria-pressed="${!on && !und}">Não é</button>
-          </div>
-          <p class="cc-out${o.warn ? ' warn' : ''}">${o.t}</p>
-          ${on ? restHTML(it, i) : ''}
-          ${!on ? `<button type="button" class="link small" data-other="${i}">É outro item do plano</button>` : ''}
-        </li>`;
-      };
-
-      /** Ligado sozinho (ou já lançado por você): uma linha, com o que acontece e “Não é” para desligar. */
-      const miniHTML = ({ it, i }) => {
-        const m = it.match;
-        const on = !!it.link;
-        const bill = m.type === 'bill';
-        const c = M.catById(S(), bill ? m.line.cat : m.tx.c);
-        const name = bill ? m.line.name : m.name;
-        const sign = it.kind === 'receita' || it.refund ? '+' : '−';
-        const o = outcome(it);
-        const acts = on
-          ? `<button type="button" class="link small" data-link="${i}" data-on="0">Não é</button>`
-          : `<button type="button" class="link small" data-link="${i}" data-on="1">É o mesmo</button>${bill ? `<button type="button" class="link small" data-other="${i}">É outro item do plano</button>` : ''}`;
-        return `<li class="cm${on ? '' : ' off'}" data-cc="${i}">
-          <div class="cm-top"><span class="emo">${c.emoji}</span><span class="cm-txt"><b>${esc(name)}</b><small>${st.type === 'cartao' ? 'Fatura' : 'Extrato'}: ${esc(it.desc)} · ${U.dayLabel(it.date).toLowerCase()}${m.manual ? ' · você escolheu' : ''}</small></span><span class="cm-amt${it.kind === 'receita' ? ' k-receita' : ''}">${sign}${money(it.amount)}</span></div>
-          <p class="cc-out${o.warn ? ' warn' : ''}">${o.t}</p>
-          ${on && bill ? restHTML(it, i) : ''}
-          <div class="cm-acts">${acts}</div>
-        </li>`;
-      };
-
-      /** Pagou menos que o previsto: opção de mandar o resto para o mês seguinte (fica marcada se já mandava). */
-      const restHTML = (it, i) => {
-        const line = it.match.line;
-        if (!A.canRest(line, it.amount)) return '';
-        const mes = U.monthName(U.addMonths(it.match.mk, 1));
-        const label = line.kind === 'receita' ? `Receber o resto (${money(line.amount - it.amount)}) em ${mes}` : `Passar o resto (${money(line.amount - it.amount)}) para ${mes}`;
-        const card = it.carry && M.isCardBill(line) ? `<small class="help">No banco, o que fica da fatura entra no rotativo, com juros: a próxima vem maior.</small>` : '';
-        return `<label class="tog inline cc-rest"><input type="checkbox" data-rest="${i}" ${it.carry ? 'checked' : ''}><span>${label}${card}</span></label>`;
-      };
-
-      const looseRowHTML = (b) => {
-        const c = M.catById(S(), b.line.cat);
-        return `<li><button type="button" class="tx" data-find="${esc(b.key)}"><span class="emo">${c.emoji}</span><span class="tx-txt"><b>${esc(b.line.name)}</b><small>${billWhen(b)} · ${billState(b)}</small></span><span class="tx-amt">${money(b.tx ? b.tx.v : b.line.amount)}</span></button></li>`;
-      };
-
-      const concHTML = () => {
-        const all = pairs();
-        const byDate = (a, b) => a.it.date.localeCompare(b.it.date);
-        const tv = all.filter(({ it }) => it.match.tier === 'talvez').sort(byDate);
-        const ok = all.filter(({ it }) => it.match.tier !== 'talvez' && it.match.type === 'bill').sort(byDate);
-        const dup = all.filter(({ it }) => it.match.tier !== 'talvez' && it.match.type === 'tx').sort(byDate);
-        const loose = looseBills();
-        const showLoose = st.concAll || !all.length || loose.length <= 3;
-        const left = undecided().length;
-        return `${sheetHead('Contas do plano', `Ligar um lançamento ${src()} a uma conta do plano deixa a conta paga com o valor ${src()}. Assim nada conta duas vezes.`)}
-          ${tv.length ? `<h3 class="group">Confirme<span>${left ? `${left === 1 ? 'falta 1' : `faltam ${left}`}` : 'respondido'}</span></h3><p class="help group-help">O valor bate, mas pode não ser a mesma coisa.</p><ul class="cc-list">${tv.map(cardHTML).join('')}</ul>` : ''}
-          ${ok.length ? `<h3 class="group">${ok.some(({ it }) => it.match.manual) ? 'Ligadas' : 'Ligadas sozinhas'}<span>${ok.length}</span></h3><p class="help group-help">Pelo nome, pela categoria ou igual da última vez. Se alguma estiver errada, toque em “Não é”.</p><ul class="cm-list">${ok.map(miniHTML).join('')}</ul>` : ''}
-          ${dup.length ? `<h3 class="group">Você já tinha lançado<span>${dup.length}</span></h3><ul class="cm-list">${dup.map(miniHTML).join('')}</ul>` : ''}
-          ${all.length ? '' : `<p class="card-sub">Nenhum lançamento ${src()} bateu sozinho com o plano.</p>`}
-          ${
-            loose.length
-              ? `<h3 class="group">Não apareceram ${srcIn()}<span>${loose.length}</span></h3>${
-                  showLoose
-                    ? `<p class="help group-help">Contas do plano deste período sem lançamento ligado. Se alguma está ${srcIn()} com outro nome ou valor, toque nela e escolha o lançamento.</p><ul class="txs">${loose.map(looseRowHTML).join('')}</ul>`
-                    : `<button type="button" class="link" data-conc-all>Ver ${`as ${loose.length} contas`}</button>`
-                }`
-              : ''
-          }
-          <div class="row-btns stick conc-btns">
-            <button type="button" class="btn ghost" data-go="found">Voltar</button>
-            <button type="button" class="btn lime" data-conc-done>${left ? `Continuar · falta${left > 1 ? 'm' : ''} ${left}` : 'Continuar'}</button>
-          </div>`;
-      };
-
-      /** Folha para escolher: qual lançamento do extrato é esta conta do plano. */
-      const findFor = (key) => {
-        const b = st.pbills.find((x) => x.key === key);
-        if (!b) return;
-        const list = IM.itemsFor(st.items, b);
-        let picked = null;
-        const rows = list
-          .map(({ it, i }) => {
-            const c = it.cat ? M.catById(S(), it.cat) : { emoji: '❔' };
-            const tag = it.status === 'ignore' ? ' · ignorado: pagamento de fatura' : it.match && it.match.type === 'bill' && !it.decided ? ` · sugerido para “${esc(it.match.line.name)}”` : '';
-            return `<li><button type="button" class="tx" data-pick="${i}"><span class="emo">${c.emoji}</span><span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)}${tag}</small></span><span class="tx-amt${it.kind === 'receita' ? ' k-receita' : ''}">${money(it.amount)}</span></button></li>`;
-          })
-          .join('');
-        openSheet(
-          `${sheetHead(`Qual é “${esc(b.line.name)}”?`, `No plano: ${money(b.line.amount)} · ${billWhen(b)}. Escolha o lançamento ${src()} que pagou esta conta (só aparecem os que ainda não estão ligados a outra).`)}
-          ${rows ? `<ul class="txs">${rows}</ul>` : `<p class="card-sub">Não há ${b.line.kind === 'receita' ? 'entradas' : b.line.kind === 'invest' ? 'aplicações' : 'gastos'} ${src()} livres: todos já estão ligados a outras contas.</p>`}`,
-          {
-            cls: 'sheet-tall',
-            label: 'Escolher o lançamento',
-            onMount: (el, close) =>
-              el.addEventListener('click', (e) => {
-                const r = e.target.closest('[data-pick]');
-                if (!r) return;
-                picked = st.items[+r.dataset.pick];
-                close();
-              }),
-            onClose: () => {
-              if (!picked) return;
-              IM.linkTo(st.items, picked, b);
-              picked.decided = true;
-              vibrate(8);
-              draw(true);
-            },
-          }
-        );
-      };
-
-      // item do plano já ligado a outro lançamento desta importação
-      const takenBy = (b, it) => st.items.find((o) => o !== it && o.link && o.match && o.match.type === 'bill' && o.match.key === b.key);
-      /** Itens do plano ainda sem par que podem ser este lançamento (o atual dele também entra). */
-      const freeBills = (it) => (it.refund ? [] : IM.billsFor(S(), it).filter((b) => !takenBy(b, it)));
-
-      /** Folha: qual item do plano é este lançamento. onPick recebe o item escolhido (ou 'none', se none). */
-      const pickBill = (it, onPick, { none = true } = {}) => {
-        const list = freeBills(it);
-        let picked = null;
-        const rows = list
-          .map((b, k) => {
-            const c = M.catById(S(), b.line.cat);
-            const cur = it.link && it.match && it.match.type === 'bill' && it.match.key === b.key;
-            return `<li><button type="button" class="tx${cur ? ' cur' : ''}" data-pickb="${k}"><span class="emo">${c.emoji}</span><span class="tx-txt"><b>${esc(b.line.name)}</b><small>${billWhen(b, U.mkOf(it.date))} · ${billState(b)}</small></span><span class="tx-amt">${cur ? IC.check : ''}${money(b.line.amount)}</span></button></li>`;
-          })
-          .join('');
-        const noneRow = none ? '<li><button type="button" class="tx" data-pickb="none"><span class="emo">➖</span><span class="tx-txt"><b>Nenhum</b><small>Entra separado, como um lançamento comum</small></span></button></li>' : '';
-        openSheet(
-          `${sheetHead('Qual item do plano é este?', `${esc(it.desc)} · ${money(it.amount)} · ${U.dayLabel(it.date).toLowerCase()}`)}
-          ${list.length ? '<p class="help">Só os itens do plano que ainda não estão ligados a outro lançamento.</p>' : '<p class="card-sub">Os itens do plano deste mês já estão ligados a outros lançamentos.</p>'}
-          ${rows || noneRow ? `<ul class="txs">${rows}${noneRow}</ul>` : ''}`,
-          {
-            cls: 'sheet-tall',
-            label: 'Escolher o item do plano',
-            onMount: (el, close) =>
-              el.addEventListener('click', (e) => {
-                const r = e.target.closest('[data-pickb]');
-                if (!r) return;
-                picked = r.dataset.pickb === 'none' ? 'none' : list[+r.dataset.pickb];
-                close();
-              }),
-            onClose: () => {
-              if (picked) onPick(picked);
-            },
-          }
-        );
-      };
-
-      /** Na conciliação: escolher outro item do plano para um lançamento (ou nenhum). */
-      const otherFor = (i) => {
-        const it = st.items[i];
-        pickBill(it, (picked) => {
-          if (picked === 'none') IM.setLink(it, false);
-          else IM.linkTo(st.items, it, picked);
-          it.decided = true;
-          vibrate(8);
-          draw(true);
-        });
-      };
-
-      /** Na pergunta: “é este item do plano”. Liga o lançamento mostrado; se havia outros iguais, a pergunta segue com eles. */
-      const linkQuestion = (b) => {
-        const group = st.questions[st.qi];
-        const it = group[0];
-        IM.linkTo(st.items, it, b);
-        it.decided = true;
-        if (it.key && st.learnOn) st.learned.set(`${it.kind}:${it.key}`, b.line.cat);
-        toast(`🔗 Ligado a “${esc(b.line.name)}”, do plano.`);
-        if (group.length > 1) {
-          st.questions[st.qi] = group.slice(1);
-          st.q = '';
-          st.more = false;
-          vibrate(8);
-          draw();
-        } else next();
-      };
-      // respondeu a pergunta de outro jeito (categoria, não lançar, pular): o que estava ligado ao plano se solta
-      const freeGroup = (group) => {
-        for (const it of group)
-          if (it.link) {
-            IM.setLink(it, false);
-            it.decided = true;
-          }
+      /** O que você já tinha lançado à mão: não entra de novo (na fatura, o que foi lançado sem o 💳 passa para o cartão). */
+      const dupSumHTML = () => {
+        const dup = st.items.filter((it) => it.link && it.match && it.match.type === 'tx');
+        if (!dup.length) return '';
+        const nc = st.type === 'cartao' ? dup.filter((it) => IM.goesToCard(it)).length : 0;
+        const ncTxt = !nc ? '' : nc === dup.length ? ` e ${nc === 1 ? 'passa' : 'passam'} para o cartão` : ` (${nc === 1 ? '1 passa' : `${nc} passam`} para o cartão)`;
+        return `<p class="ok-line">${IC.check} ${dup.length === 1 ? '1 você já tinha lançado: não entra de novo' : `${dup.length} você já tinha lançado: não entram de novo`}${ncTxt}.</p>`;
       };
 
       const guessHTML = () => {
@@ -551,24 +271,6 @@ export function openImport() {
         return `<div class="warn-box"><span class="flag-ic crit">!</span><div>A soma lida (${money(read)}) é diferente do ${esc(chk.label.toLowerCase())} (${money(chk.total)}): ${money(Math.abs(diff))} ${diff < 0 ? 'a menos' : 'a mais'}. Confira os lançamentos antes de lançar.</div></div>`;
       };
 
-      /** Na pergunta: os itens do plano (ainda sem par) mais parecidos com o lançamento, para conciliar ali mesmo. */
-      const planAskHTML = (it) => {
-        const list = freeBills(it);
-        st.qplan = list;
-        if (!list.length) return '';
-        // o item que você já disse que não é (na conciliação) não volta como sugestão
-        const said = (b) => it.decided && !it.link && it.match && it.match.type === 'bill' && it.match.key === b.key;
-        const near = list.filter((b) => !said(b) && Math.abs(it.amount - b.line.amount) <= Math.max(100, it.amount * 0.4)).slice(0, 2);
-        const opts = near
-          .map((b) => {
-            const c = M.catById(S(), b.line.cat);
-            const cur = it.link && it.match && it.match.type === 'bill' && it.match.key === b.key;
-            return `<button type="button" class="q-opt q-bill${cur ? ' guess' : ''}" data-qbill="${list.indexOf(b)}"><span class="emo">${c.emoji}</span><span>${esc(b.line.name)}<small>${money(b.line.amount)} · ${billWhen(b, U.mkOf(it.date))} · ${billState(b)}</small></span></button>`;
-          })
-          .join('');
-        return `<div class="q-plan"><p class="q-plan-h">🔗 É de um item do plano?</p>${opts}<button type="button" class="link small" data-qplan>${near.length ? 'Outro item do plano' : 'Escolher o item do plano'}</button></div>`;
-      };
-
       const askHTML = () => {
         const group = st.questions[st.qi];
         const it = group[0];
@@ -582,7 +284,6 @@ export function openImport() {
             <p class="q-desc">${esc(it.desc)}</p>
             <p class="q-meta"><b class="${it.kind === 'receita' ? 'pos' : ''}">${it.kind === 'receita' || it.refund ? '+' : '−'}${money(it.amount)}</b> · ${U.dayLabel(it.date)}${group.length > 1 ? ` · e mais ${group.length - 1} igual${group.length > 2 ? 'is' : ''} (${m0(total)} no total)` : ''}${it.bankHint ? ` · no banco: ${esc(it.bankHint)}` : ''}</p>
           </div>
-          ${planAskHTML(it)}
           <div class="q-opts">${sugg.map((c) => `<button type="button" class="q-opt${c.id === it.guess ? ' guess' : ''}" data-qcat="${c.id}"><span class="emo">${c.emoji}</span><span>${esc(c.name)}${c.id === it.guess ? '<small>palpite</small>' : ''}</span></button>`).join('')}</div>
           <div class="search"><input type="search" placeholder="Outra categoria: buscar ou criar…" data-qsearch value="${esc(st.q)}" aria-label="Buscar categoria"></div>
           <div class="cat-browser" data-qlist ${st.more || st.q ? '' : 'hidden'}>${catBrowserHTML(it.kind, st.q, 'data-qcat')}</div>
@@ -630,7 +331,7 @@ export function openImport() {
           const c = it.cat ? M.catById(S(), it.cat) : { emoji: '❔', name: 'Sem categoria' };
           const sign = it.kind === 'receita' || it.refund ? '+' : '−';
           openSheet(
-            `<div class="dialog"><h2>${esc(it.desc)}</h2><p>${sign}${money(it.amount)} · ${U.dayLabel(it.date)} · ${c.emoji} ${esc(it.billName ? `🔗 ${it.billName}` : c.name)}</p>
+            `<div class="dialog"><h2>${esc(it.desc)}</h2><p>${sign}${money(it.amount)} · ${U.dayLabel(it.date)} · ${c.emoji} ${esc(c.name)}</p>
             <div class="row-btns col"><button type="button" class="btn primary wide" data-a="cat">Mudar categoria</button><button type="button" class="btn ghost wide" data-a="drop">Não lançar agora</button></div>
             <p class="help">Fora desta importação, ele fica em “Ignorados”, com o botão Lançar se você mudar de ideia. Para lançar à mão, use o +.</p></div>`,
             {
@@ -655,7 +356,7 @@ export function openImport() {
         const sign = it.kind === 'receita' || it.refund ? '+' : '−';
         return `<li><button type="button" class="tx" data-change="${i}">
           <span class="emo">${c.emoji}</span>
-          <span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)} · ${it.billName ? `🔗 ${esc(it.billName)}` : esc(c.name)}${it.refund ? (it.kind === 'invest' ? ' · resgate' : ' · estorno') : ''}${it.parc ? ' · parcela' : ''}${it.how === 'palpite' ? ' · palpite' : it.how === 'banco' ? ' · categoria do banco' : ''}${extra}</small></span>
+          <span class="tx-txt"><b>${esc(it.desc)}</b><small>${U.dayLabel(it.date)} · ${esc(c.name)}${it.refund ? (it.kind === 'invest' ? ' · resgate' : ' · estorno') : ''}${it.parc ? ' · parcela' : ''}${it.how === 'palpite' ? ' · palpite' : it.how === 'banco' ? ' · categoria do banco' : ''}${extra}</small></span>
           <span class="tx-amt ${it.kind === 'receita' || it.refund ? 'k-receita' : ''}">${sign}${money(it.amount)}</span></button></li>`;
       };
 
@@ -668,7 +369,6 @@ export function openImport() {
         const gastos = U.sum(add.filter(({ it }) => it.kind === 'despesa'), ({ it }) => (it.refund ? -it.amount : it.amount));
         const receitas = U.sum(add.filter(({ it }) => it.kind === 'receita'), ({ it }) => it.amount);
         const guardado = U.sum(add.filter(({ it }) => it.kind === 'invest'), ({ it }) => it.amount);
-        const bills = add.filter(({ it }) => it.p);
         const showN = st.open.add ? add.length : Math.min(add.length, 8);
         const wrong = wrongOf();
         const drop = st.dropWrong ? wrong.length : 0;
@@ -682,14 +382,18 @@ export function openImport() {
             ${guardado ? `<div><span>Guardado</span><b>${m0(guardado)}</b></div>` : ''}
             <div><span>Lançamentos</span><b>${add.length}</b></div>
           </div>
-          ${bills.length ? `<p class="ok-line">${IC.check} ${U.plural(bills.length, 'ligado', 'ligados')} a contas do plano: ${esc(U.listPT(bills.map(({ it }) => it.billName)))}.</p>` : ''}
+          ${(() => {
+            const rep = add.filter(({ it }) => it.replaces);
+            if (!rep.length) return '';
+            const what = U.listPT(rep.map(({ it }) => `${esc(it.replaces.name)} (${money(it.replaces.v)} → ${money(it.refund ? -it.amount : it.amount)})`));
+            return `<p class="ok-line imp-auto">${IC.check} ${rep.length === 1 ? 'Uma conta marcada sozinha pela versão antiga (débito automático) fica' : `${rep.length} contas marcadas sozinhas pela versão antiga (débito automático) ficam`} com o valor do extrato, sem contar duas vezes: ${what}.</p>`;
+          })()}
           ${conv.length ? `<p class="ok-line imp-tocard">${IC.check} ${conv.length === 1 ? 'Uma compra lançada à mão sem o 💳 passa' : `${conv.length} compras lançadas à mão sem o 💳 passam`} para o cartão${cardOf() ? ` ${esc(cardOf().name)}` : ''}: ${listOf(conv)}. ${conv.length === 1 ? 'Ela conta' : 'Elas contam'} quando a fatura for paga, sem lançar de novo.</p>` : ''}
           ${
             wrong.length
               ? `<label class="tog"><input type="checkbox" data-drop-wrong ${st.dropWrong ? 'checked' : ''}><span>Apagar ${wrong.length === 1 ? 'a compra negada que já tinha entrado' : `as ${wrong.length} compras negadas que já tinham entrado`} numa leitura anterior: ${listOf(wrong)}</span></label>`
               : ''
           }
-          ${hasConc() ? `<button type="button" class="link" data-go="conc">${bills.length ? 'Rever as contas do plano' : 'Ver as contas do plano'}</button>` : ''}
           ${
             st.acertos && st.acertos.list.length
               ? `<label class="tog"><input type="checkbox" data-replace ${st.replace ? 'checked' : ''}><span>Trocar ${m0(st.acertos.total)} de acertos aproximados (de ${U.dayLabel(st.acertos.from).toLowerCase()} a ${U.dayLabel(st.acertos.to).toLowerCase()}) pelos valores reais</span></label>`
@@ -701,7 +405,7 @@ export function openImport() {
           ${ign.length ? `<h3 class="group">Ignorados<span>${ign.length}</span></h3>${st.open.ign ? `<ul class="txs">${ign.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="ign">Ver por quê</button>`}` : ''}
           ${dup.length ? `<h3 class="group">Já lançados antes<span>${dup.length}</span></h3>${st.open.dup ? `<ul class="txs">${dup.map(toggleRow).join('')}</ul>` : `<button type="button" class="link" data-open="dup">Ver quais</button>`}` : ''}
           <p class="help">Entradas e saídas vieram trocadas? <button type="button" class="link" data-flip>Inverter</button></p>
-          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${(add.length || drop || conv.length) && !noCard ? '' : 'disabled'}>${add.length || (!drop && !conv.length) ? `Lançar ${U.plural(add.length, 'item', 'itens')} · +30 XP` : drop ? `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}` : `Passar ${conv.length === 1 ? 'a compra' : `as ${conv.length} compras`} para o cartão`}</button></div>`;
+          <div class="row-btns stick"><button type="button" class="btn lime wide" data-commit ${(add.length || drop || conv.length) && !noCard ? '' : 'disabled'}>${add.length || (!drop && !conv.length) ? `Lançar ${U.plural(add.length, 'item', 'itens')}` : drop ? `Apagar ${drop === 1 ? 'a compra negada' : `as ${drop} compras negadas`}` : `Passar ${conv.length === 1 ? 'a compra' : `as ${conv.length} compras`} para o cartão`}</button></div>`;
       };
 
       const draw = (keepScroll = false) => {
@@ -712,7 +416,6 @@ export function openImport() {
         else if (st.step === 'found') box.innerHTML = foundHTML();
         else if (st.step === 'ask') box.innerHTML = askHTML();
         else if (st.step === 'review') box.innerHTML = reviewHTML();
-        else if (st.step === 'conc') box.innerHTML = concHTML();
         else box.innerHTML = sourceHTML();
         const s = sheet();
         if (s) s.scrollTop = keepScroll ? y : 0;
@@ -720,7 +423,6 @@ export function openImport() {
 
       const answer = (cat) => {
         const group = st.questions[st.qi];
-        freeGroup(group);
         for (const it of group) Object.assign(it, { cat, status: 'add', how: 'você' });
         const it = group[0];
         if (it.key && st.learnOn) st.learned.set(`${it.kind}:${it.key}`, cat);
@@ -779,10 +481,6 @@ export function openImport() {
           }, 'Preparando o leitor de prints…');
         }
         if (e.target.matches('[data-learn]')) st.learnOn = e.target.checked;
-        if (e.target.matches('[data-rest]')) {
-          st.items[+e.target.dataset.rest].carry = e.target.checked;
-          draw(true);
-        }
         if (e.target.matches('[data-replace]')) st.replace = e.target.checked;
         if (e.target.matches('[data-drop-wrong]')) {
           st.dropWrong = e.target.checked;
@@ -856,49 +554,12 @@ export function openImport() {
           });
           return;
         }
-        const lk = t('[data-link]');
-        if (lk) {
-          const i = +lk.dataset.link;
-          const it = st.items[i];
-          if (lk.dataset.on === '1') IM.linkOnly(st.items, it);
-          else IM.setLink(it, false);
-          it.decided = true;
-          if (st.nudge === i) st.nudge = null;
-          vibrate(8);
-          draw(true);
-          return;
-        }
-        const ot = t('[data-other]');
-        if (ot) return otherFor(+ot.dataset.other);
-        const fd = t('[data-find]');
-        if (fd) return findFor(fd.dataset.find);
-        if (t('[data-conc-all]')) {
-          st.concAll = true;
-          draw(true);
-          return;
-        }
-        if (t('[data-conc-done]')) {
-          const left = undecided();
-          if (left.length) {
-            // falta responder: leva até o primeiro que está em dúvida
-            st.nudge = st.items.indexOf(left[0]);
-            draw(true);
-            const card = $(`[data-cc="${st.nudge}"]`, box);
-            if (card) card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-            toast(left.length === 1 ? 'Falta responder este: é o mesmo ou não?' : `Faltam ${left.length}: é o mesmo ou não?`);
-            return;
-          }
-          return afterConc();
-        }
         const go = t('[data-go]');
         if (go) {
           st.step = go.dataset.go;
           draw();
           return;
         }
-        const qb = t('[data-qbill]');
-        if (qb) return linkQuestion(st.qplan[+qb.dataset.qbill]);
-        if (t('[data-qplan]')) return pickBill(st.questions[st.qi][0], linkQuestion, { none: false });
         const qc = t('[data-qcat]');
         if (qc) return answer(qc.dataset.qcat);
         if (st.step === 'ask') {
@@ -916,13 +577,11 @@ export function openImport() {
         }
         if (t('[data-qskip]')) {
           const group = st.questions[st.qi];
-          freeGroup(group);
           for (const it of group) Object.assign(it, { status: 'ignore', reason: 'Você escolheu não lançar' });
           if (group[0].key && st.learnOn) st.learned.set(`${group[0].kind}:${group[0].key}`, '__ignore');
           return next();
         }
         if (t('[data-qlater]')) {
-          freeGroup(st.questions[st.qi]);
           for (const it of st.questions[st.qi]) Object.assign(it, { cat: FALLBACK[it.kind], status: 'add', how: 'pulado' });
           return next();
         }
@@ -941,7 +600,7 @@ export function openImport() {
         if (t('[data-flip]')) {
           st.flip = !st.flip;
           rebuild();
-          st.step = st.questions.length || hasConc() ? 'found' : 'review';
+          st.step = st.questions.length ? 'found' : 'review';
           draw();
           return;
         }
@@ -1007,24 +666,23 @@ export function openImport() {
           ctx.render();
           const dropTxt = res.dropped ? `${res.dropped === 1 ? 'Apagada 1 compra negada' : `Apagadas ${res.dropped} compras negadas`} que tinham entrado antes.` : '';
           const cardTxt = res.toCard ? `${res.toCard === 1 ? '1 compra lançada à mão passou' : `${res.toCard} compras lançadas à mão passaram`} para o cartão.` : '';
-          const extra = [dropTxt, cardTxt].filter(Boolean).join(' ');
-          A.notify(
-            res.count || (!res.dropped && !res.toCard)
-              ? `Importado: <b>${U.plural(res.count, 'lançamento', 'lançamentos')}</b>${res.linked ? ` (${U.plural(res.linked, 'ligado', 'ligados')} a contas do plano)` : ''}${res.out ? ` · gastos ${m0(res.out)}` : ''}${res.inn ? ` · receitas ${m0(res.inn)}` : ''}.${extra ? `<br><small>${extra}</small>` : ''}`
-              : extra,
-            res.events,
-            res.count || res.dropped || res.toCard
-              ? {
-                  label: 'Desfazer',
-                  fn: () => {
-                    A.undoImport(res);
-                    ctx.render();
-                    toast('Importação desfeita.');
-                  },
-                }
-              : null,
-            10000
-          );
+          const fatTxt = res.fatsPaid ? `${res.fatsPaid === 1 ? 'Fatura marcada como paga' : `${res.fatsPaid} faturas marcadas como pagas`} pelo extrato.` : '';
+          const extra = [dropTxt, cardTxt, fatTxt].filter(Boolean).join(' ');
+          const main = res.count || (!res.dropped && !res.toCard) ? `Importado: <b>${U.plural(res.count, 'lançamento', 'lançamentos')}</b>.` : '';
+          toast([main, extra].filter(Boolean).join('<br><small>') + (main && extra ? '</small>' : ''), {
+            ms: 10000,
+            action:
+              res.count || res.dropped || res.toCard || res.fatsPaid
+                ? {
+                    label: 'Desfazer',
+                    fn: () => {
+                      A.undoImport(res);
+                      ctx.render();
+                      toast('Importação desfeita.');
+                    },
+                  }
+                : null,
+          });
         }
       });
       draw();
